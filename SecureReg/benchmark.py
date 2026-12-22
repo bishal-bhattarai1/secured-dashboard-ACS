@@ -118,13 +118,15 @@ def bench_captcha():
     print("4. CAPTCHA GENERATION")
     print("=" * 78)
     rows = []
-    for kind in ("image", "math"):
+    for kind in ("text", "math", "grid", "slider"):
         t = timeit(lambda k=kind: generator.generate(k), 20)
-        rows.append((kind, f"{t * 1000:.1f} ms", f"{len(generator.generate(kind)[1]):,} bytes"))
+        payload = generator.generate(kind)[1]
+        size = len(payload["image"]) + len(payload.get("piece") or b"")
+        rows.append((kind, f"{t * 1000:.1f} ms", f"{size:,} bytes"))
     table(["Type", "Time", "PNG size"], rows)
     space = len(generator.ALPHABET) ** settings.CAPTCHA_LENGTH
     print(f"Text CAPTCHA answer space: {len(generator.ALPHABET)}^{settings.CAPTCHA_LENGTH} = {space:,} "
-          f"(one guess per challenge, as challenges are single-use)\n")
+          f"(at most 3 guesses per challenge, which expires after 2 minutes)\n")
 
 
 if __name__ == "__main__":

@@ -1,8 +1,15 @@
 """
 captcha/service.py - create and check CAPTCHA challenges.
+
+    create_challenge(kind, session)  -> challenge (+ .payload for the browser)
+    validate(session, key, answer, telemetry) -> (ok, reason)
+
+`session` is the visitor's Django session (server-side, database backed).
 """
+import base64
 import hashlib
 import hmac
+import json
 
 from django.conf import settings
 from django.db import transaction
@@ -11,45 +18,190 @@ from django.utils import timezone
 from . import generator
 from .models import CaptchaChallenge
 
-KINDS = ("image", "math")
+KINDS = ("text", "math", "grid", "slider")
+ALIASES = {"image": "text"}          # old name for the text type
+SESSION_IDS = "captcha_ids"           # challenge ids issued to this session
+SESSION_FAILURES = "captcha_failures"  # drives adaptive difficulty
+MAX_SESSION_IDS = 10                  # several tabs / refreshes; oldest dropped
+MAX_ANSWER_LENGTH = 40
+MAX_TELEMETRY_LENGTH = 500
 
 
-def _digest(answer):
+def normalise_kind(kind):
+    kind = ALIASES.get(kind, kind)
+    return kind if kind in KINDS else settings.CAPTCHA_DEFAULT_TYPE
+
+
+def normalise_answer(kind, answer):
+    """Canonical form, so ' abc12 ' == 'ABC12' and '7,0,3' == '0,3,7'. None if malformed."""
+    answer = (answer or "").strip()
+    if not answer or len(answer) > MAX_ANSWER_LENGTH:
+        return None
+    if kind == "grid":
+        try:
+            cells = sorted({int(p) for p in answer.split(",") if p.strip()})
+        except ValueError:
+            return None
+        return ",".join(map(str, cells)) if cells and all(0 <= c < 9 for c in cells) else None
+    if kind in ("math", "slider"):
+        try:
+            return str(int(float(answer))) if kind == "slider" else str(int(answer))
+        except ValueError:
+            return None
+    return answer.upper()
+
+
+def _digest(kind, answer):
     """
-    SECURITY: store HMAC-SHA256(SECRET_KEY, answer), never the answer itself.
-    A database leak then does not reveal the answers to live challenges.
+    SECURITY: store HMAC-SHA256(SECRET_KEY, kind:answer), never the answer.
+    Keyed, so the small answer spaces (a sum, a slider position) cannot be
+    reversed by hashing every candidate without the server's secret.
     """
-    normalised = answer.strip().upper()
-    return hmac.new(settings.SECRET_KEY.encode(), normalised.encode(), hashlib.sha256).hexdigest()
+    msg = f"{kind}:{answer}".encode()
+    return hmac.new(settings.SECRET_KEY.encode(), msg, hashlib.sha256).hexdigest()
 
 
-def create_challenge(kind=None):
-    kind = kind if kind in KINDS else settings.CAPTCHA_DEFAULT_TYPE
+def is_hard(session):
+    return bool(session) and session.get(SESSION_FAILURES, 0) >= settings.CAPTCHA_HARD_AFTER_FAILURES
+
+
+def _data_uri(png):
+    return "data:image/png;base64," + base64.b64encode(png).decode() if png else None
+
+
+def create_challenge(kind=None, session=None):
+    """
+    Create a challenge, remember its id in `session` and return it with a
+    `.payload` dict for the browser (images as base64 data URIs, prompt, alt
+    text). The payload never contains the answer.
+    """
+    kind = normalise_kind(kind)
+    hard = is_hard(session)
     # Purge expired challenges so the table cannot be grown without bound.
     CaptchaChallenge.objects.filter(expires_at__lt=timezone.now()).delete()
-    answer, png = generator.generate(kind)
-    return CaptchaChallenge.objects.create(kind=kind, answer_hash=_digest(answer), image=png)
+    answer, raw = generator.generate(kind, hard)
+    challenge = CaptchaChallenge.objects.create(kind=kind, hard=hard,
+                                                answer_hash=_digest(kind, normalise_answer(kind, answer)))
+    if session is not None:
+        ids = [k for k in session.get(SESSION_IDS, []) if k != challenge.key]
+        session[SESSION_IDS] = (ids + [challenge.key])[-MAX_SESSION_IDS:]
+    challenge.payload = {
+        "key": challenge.key,
+        "type": kind,
+        "hard": hard,
+        "prompt": raw.get("prompt", ""),
+        "alt": raw.get("alt", ""),
+        "image": _data_uri(raw.get("image")),
+        "piece": _data_uri(raw.get("piece")),
+        "piece_y": raw.get("piece_y"),
+        "piece_size": raw.get("piece_size"),
+        "width": raw.get("width"),
+        "height": raw.get("height"),
+        "expires_in": settings.CAPTCHA_TTL_SECONDS,
+    }
+    return challenge
 
 
-def validate(key, answer):
+def check_drag_telemetry(raw):
     """
-    Return True if `answer` solves challenge `key`.
+    Slider only. Reject drags that look automated. Returns None if OK, else a reason.
+
+    The browser reports {"input": "pointer"|"keyboard", "duration": ms,
+    "moves": n, "y_var": px}. A script that sets the answer directly, or
+    "drags" in one jump / a perfectly straight line / impossibly fast, fails.
+    Keyboard use (accessibility) is allowed with its own, looser rules.
+
+    HONEST LIMIT: telemetry comes from the client, so a determined bot can
+    fake it. It raises the cost of automation; the HMAC'd answer, the
+    session binding, expiry, attempt limits and rate limiting do the rest.
+    """
+    if not raw or len(raw) > MAX_TELEMETRY_LENGTH:
+        return "missing_telemetry"
+    try:
+        t = json.loads(raw)
+        kind = t["input"]
+        duration, moves, y_var = float(t["duration"]), int(t["moves"]), float(t.get("y_var", 0))
+    except (ValueError, KeyError, TypeError):
+        return "bad_telemetry"
+    if duration > 120_000:
+        return "drag_too_slow"
+    if kind == "keyboard":
+        if moves < 2 or duration < settings.CAPTCHA_SLIDER_MIN_DRAG_MS:
+            return "keyboard_too_fast"
+        return None
+    if kind != "pointer":
+        return "bad_telemetry"
+    if duration < settings.CAPTCHA_SLIDER_MIN_DRAG_MS:
+        return "drag_too_fast"
+    if moves < settings.CAPTCHA_SLIDER_MIN_MOVES:
+        return "too_few_moves"
+    if y_var <= 0:
+        return "perfectly_straight_drag"   # a human hand always wobbles a little
+    return None
+
+
+def _matches(challenge, answer):
+    if challenge.kind == "slider":
+        # Accept within +/- tolerance: compare against the HMAC of each
+        # candidate position (constant-time each), never storing x itself.
+        x = int(answer)
+        tol = settings.CAPTCHA_SLIDER_TOLERANCE
+        return any(hmac.compare_digest(challenge.answer_hash, _digest("slider", str(c)))
+                   for c in range(x - tol, x + tol + 1))
+    return hmac.compare_digest(challenge.answer_hash, _digest(challenge.kind, answer))
+
+
+def _record_failure(session):
+    if session is not None:
+        session[SESSION_FAILURES] = session.get(SESSION_FAILURES, 0) + 1
+
+
+def validate(session, key, answer, telemetry=None):
+    """
+    Check an answer. Returns (ok, reason) - reason is for the audit log only.
 
     SECURITY:
-    - SINGLE USE: the challenge is deleted whatever the outcome, so a solved
-      CAPTCHA cannot be replayed and a wrong guess cannot be retried on the
-      same image (no brute force against one challenge).
-    - select_for_update + transaction: two parallel requests cannot both
-      consume the same challenge (race condition).
-    - Constant-time comparison of the digests.
+    - The id must have been issued to THIS session.
+    - select_for_update + transaction: two parallel requests cannot both use
+      the same challenge (race condition).
+    - Wrong answer -> attempts + 1; at CAPTCHA_MAX_ATTEMPTS it is burned.
+    - Right answer -> marked used (single-use, no replay).
+    - Constant-time comparison of HMAC digests.
     """
-    if not key or not answer or len(answer) > 20:
-        return False
+    if session is None:
+        return False, "no_session"
+    if not key or len(key) > 64:
+        return False, "missing"
+    if key not in session.get(SESSION_IDS, []):
+        _record_failure(session)
+        return False, "session_mismatch"
+
     with transaction.atomic():
         challenge = CaptchaChallenge.objects.select_for_update().filter(key=key).first()
-        if challenge is None:
-            return False
-        challenge.delete()
-    if challenge.is_expired():
-        return False
-    return hmac.compare_digest(challenge.answer_hash, _digest(answer))
+        if challenge is None or not challenge.is_live():
+            reason = "unknown" if challenge is None else ("used" if challenge.used else
+                                                          "expired" if challenge.is_expired() else "too_many_attempts")
+            _record_failure(session)
+            return False, reason
+
+        normalised = normalise_answer(challenge.kind, answer)
+        reason = None
+        if normalised is None:
+            reason = "malformed"
+        elif challenge.kind == "slider":
+            reason = check_drag_telemetry(telemetry)
+            if reason:
+                challenge.used = True   # bot-like: burn it, no second try on this one
+        if reason is None and _matches(challenge, normalised):
+            challenge.used = True
+            challenge.save(update_fields=["used"])
+            session[SESSION_IDS] = [k for k in session.get(SESSION_IDS, []) if k != key]
+            session[SESSION_FAILURES] = 0
+            return True, "ok"
+
+        challenge.attempts += 1
+        if challenge.attempts >= settings.CAPTCHA_MAX_ATTEMPTS:
+            challenge.used = True
+        challenge.save(update_fields=["attempts", "used"])
+    _record_failure(session)
+    return False, reason or "wrong_answer"

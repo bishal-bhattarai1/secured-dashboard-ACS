@@ -1,4 +1,5 @@
 """Shared helpers: produce valid anti-bot fields without weakening production code."""
+import json
 import time
 from unittest import mock
 
@@ -7,21 +8,39 @@ from django.core import signing
 from captcha import service
 from captcha.forms import TIMESTAMP_SALT
 
-KNOWN_ANSWER = "ABC234"
+KNOWN_ANSWER = "ABC23"
 STRONG_PASSWORD = "Tr4vel-Kettle-Orbit-91!"
+FAKE_PAYLOAD = {"prompt": "test", "alt": "test", "image": b"png", "piece": None}
+HUMAN_DRAG = json.dumps({"input": "pointer", "duration": 900, "moves": 24, "y_var": 1.7})
 
 
-def bot_fields(kind="image", solve=True):
+def issue_challenge(client, kind="text", answer=KNOWN_ANSWER):
     """
-    Return the hidden form fields a real browser would send: a signed
-    timestamp from 10 s ago, an empty honeypot and a CAPTCHA whose answer we
-    know (generation is patched in the TEST only - no backdoor in the app).
+    Create a challenge whose answer we know and bind it to `client`'s session,
+    exactly as rendering the form would. Generation is patched in the TEST
+    only - there is no backdoor in the app.
     """
-    with mock.patch("captcha.service.generator.generate", return_value=(KNOWN_ANSWER, b"png")):
-        challenge = service.create_challenge(kind)
-    return {
+    session = client.session
+    with mock.patch("captcha.service.generator.generate", return_value=(answer, FAKE_PAYLOAD)):
+        challenge = service.create_challenge(kind, session=session)
+    session.save()
+    return challenge
+
+
+def bot_fields(client, kind="text", solve=True, answer=KNOWN_ANSWER):
+    """
+    Return the form fields a real browser would send: a signed timestamp from
+    10 s ago, an empty honeypot and a CAPTCHA (bound to the client's session)
+    whose answer we know.
+    """
+    challenge = issue_challenge(client, kind, answer)
+    fields = {
         "form_ts": signing.dumps(time.time() - 10, salt=TIMESTAMP_SALT),
         "website": "",
         "captcha_key": challenge.key,
-        "captcha_answer": KNOWN_ANSWER.lower() if solve else "WRONG1",
+        "captcha_type": kind,
+        "captcha_answer": (answer.lower() if solve else "WRONG1"),
     }
+    if kind == "slider":
+        fields["captcha_telemetry"] = HUMAN_DRAG
+    return fields

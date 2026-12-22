@@ -36,7 +36,7 @@ class RegistrationForm(BotProtectionMixin):
         label="Confirm password", strip=False,
         widget=forms.PasswordInput(attrs={**PASSWORD_WIDGET_ATTRS, "autocomplete": "new-password", "id": "id_password2"}))
 
-    field_order = ["username", "email", "password1", "password2", "captcha_key", "captcha_answer", "website", "form_ts"]
+    field_order = ["username", "email", "password1", "password2", "captcha", "website", "form_ts"]
 
     def clean_username(self):
         username = self.cleaned_data["username"].strip()
@@ -87,7 +87,7 @@ class LoginForm(BotProtectionMixin):
     password = forms.CharField(strip=False, max_length=settings.PASSWORD_MAX_LENGTH,
                                widget=forms.PasswordInput(attrs={**PASSWORD_WIDGET_ATTRS, "autocomplete": "current-password",
                                                                  "id": "id_password"}))
-    field_order = ["username", "password", "captcha_key", "captcha_answer", "website", "form_ts"]
+    field_order = ["username", "password", "captcha", "website", "form_ts"]
 
     # SECURITY: ONE generic message for every failure (unknown user, wrong
     # password, locked, inactive) so the response never tells an attacker

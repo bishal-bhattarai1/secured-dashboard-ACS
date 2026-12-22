@@ -32,7 +32,7 @@ Pages
     /secure-admin/             Django admin (path set by DJANGO_ADMIN_URL)
 
 Tests and benchmark
-    python manage.py test      (91 tests across accounts, captcha, monitoring)
+    python manage.py test      (139 tests across accounts, captcha, monitoring)
     python benchmark.py        (hashing cost, Argon2 tuning, strength estimator, CAPTCHA)
 
 
@@ -52,9 +52,10 @@ accounts/
     middleware.py       CSP / security headers, session idle timeout
     views.py, urls.py, admin.py, tests/
 captcha/
-    generator.py        Pillow image rendering: distorted text and maths types
-    service.py          create / validate challenges (single-use, hashed answers)
-    forms.py            BotProtectionMixin: honeypot + signed timestamp + CAPTCHA
+    generator.py        Pillow rendering: text, maths, shape grid, slider puzzle
+    service.py          create / validate challenges (HMAC answers, session-bound,
+                        3 attempts, single-use, adaptive difficulty, drag telemetry)
+    forms.py            CaptchaField + BotProtectionMixin (honeypot, signed timestamp, CAPTCHA)
     models.py, views.py, urls.py, tests/
 monitoring/
     audit.py            log_event(): DB audit trail + JSON log file
@@ -137,6 +138,14 @@ Custom extensions:
   * No reuse of the current password or the last 5 (compared against stored hashes).
   * All validators are in AUTH_PASSWORD_VALIDATORS, so they run on
     registration, password change, the admin and createsuperuser.
+  * Password age (accounts/password_policy.py): expires after 90 days -
+    PasswordExpiryMiddleware then lets the user reach only the change page;
+    warning banner 14 days before; minimum age 24 hours (stops cycling
+    through the history), skipped for a forced change and never applied to
+    an admin reset.
+  * DEMO_MODE=True in .env (video demonstration only): expiry 3 minutes with
+    the banner in the last minute, no minimum age, lockout exactly 1 minute.
+    A red banner on every page shows it is on.
   * Optional Have I Been Pwned check using k-anonymity (HIBP_CHECK_ENABLED=1).
 
   Storage
@@ -151,7 +160,7 @@ Custom extensions:
     for unknown users.
   * Account lockout after 5 failures: 1 min, 2, 4 ... capped at 1 hour. Lives in
     the auth backend, so it also protects the admin.
-  * CAPTCHA on login after 2 failures from an IP.
+  * CAPTCHA on login after 3 failed logins from the same IP.
   * TOTP 2FA (RFC 6238): QR setup, verified before it is turned on, replay
     protection, 5 tries per login, 8 single-use backup codes. Turning it off
     needs the password and a current code.
@@ -160,10 +169,24 @@ Custom extensions:
     timeout, 8-hour absolute lifetime.
 
   Anti-automation
-  * CAPTCHA types: distorted text image, or a maths question as an image
-    (accessibility alternative). Server-side, single-use, 5-minute expiry,
-    rate-limited.
-  * Honeypot field (bots get blocked) and signed minimum fill time (2 seconds).
+  * CAPTCHA, four types the user switches between with tabs (plus "New"),
+    all drawn server-side with Pillow and sent as base64 JSON from
+    GET /captcha/new/?type=text|math|grid|slider:
+      - text: 5 characters (no 0/O/1/l/I), random size/rotation, overlapping,
+        noise lines and dots, sine-wave warp
+      - math: "7 + 4 x 2 = ?" as a distorted image (precedence applies)
+      - grid: 3x3 generated shapes, "Select all TRIANGLES"
+      - slider: drag the piece into the gap (+/- 6 px); drag telemetry
+        (duration, move events, vertical wobble) rejects bot-like drags;
+        arrow keys work too
+  * Challenge record: 128-bit random id, HMAC of the answer (never
+    plaintext), 2-minute expiry, max 3 attempts, single-use; the id must be
+    in the visitor's session.
+  * Adaptive difficulty after 2 failures (7 characters, more noise, decoy
+    hole on the slider).
+  * Accessible: alt text, ARIA tabs / toggle buttons / slider, full keyboard
+    support; Text and Maths work without JavaScript.
+  * Honeypot field (bots get blocked) and signed minimum fill time (3 seconds).
   * Rate limits per IP: login 10/min, register 5/min, 2FA 5/min, others too
     (HTTP 429 with Retry-After).
 

@@ -3,10 +3,14 @@ captcha/models.py - server-side CAPTCHA challenges.
 
 SECURITY:
 - The ANSWER never goes to the browser: not in the HTML, not in a cookie.
-  (Django's cookie-based sessions are signed but readable, so storing the
-  answer there would leak it.) Only an HMAC of the answer is stored here.
-- The browser gets only a random, unguessable key (128-bit) and the image.
-- Challenges are single-use and expire after CAPTCHA_TTL_SECONDS.
+  Only an HMAC of the answer is stored here, so even a database leak does not
+  reveal the answers to live challenges.
+- The browser gets only a random, unguessable 128-bit id and the images.
+- The id is also remembered in the server-side session and must match, so a
+  challenge solved in one browser cannot be used from another (CAPTCHA
+  farming / relaying).
+- Expires after CAPTCHA_TTL_SECONDS (2 min), at most CAPTCHA_MAX_ATTEMPTS (3)
+  wrong answers, and SINGLE-USE: once solved it is marked used.
 """
 import secrets
 from datetime import timedelta
@@ -17,18 +21,21 @@ from django.utils import timezone
 
 
 def new_key():
-    return secrets.token_hex(16)
+    return secrets.token_urlsafe(16)   # 16 random bytes = 128 bits, 22 URL-safe characters
 
 
 class CaptchaChallenge(models.Model):
-    KIND_CHOICES = [("image", "Distorted text"), ("math", "Arithmetic question")]
+    KIND_CHOICES = [("text", "Distorted text"), ("math", "Arithmetic question"),
+                    ("grid", "Image grid"), ("slider", "Slider puzzle")]
 
     key = models.CharField(max_length=32, unique=True, default=new_key)
     kind = models.CharField(max_length=10, choices=KIND_CHOICES)
-    answer_hash = models.CharField(max_length=64)
-    image = models.BinaryField()
+    answer_hash = models.CharField(max_length=64)          # HMAC-SHA256, never the answer
+    hard = models.BooleanField(default=False)               # adaptive difficulty was applied
     created_at = models.DateTimeField(default=timezone.now)
     expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    used = models.BooleanField(default=False)
 
     def save(self, *args, **kwargs):
         if not self.expires_at:
@@ -37,3 +44,6 @@ class CaptchaChallenge(models.Model):
 
     def is_expired(self):
         return self.expires_at <= timezone.now()
+
+    def is_live(self):
+        return not self.used and not self.is_expired() and self.attempts < settings.CAPTCHA_MAX_ATTEMPTS

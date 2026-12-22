@@ -281,12 +281,18 @@ CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"
 # --------------------------------------------------------------------------
 # CAPTCHA
 # --------------------------------------------------------------------------
-CAPTCHA_DEFAULT_TYPE = "image"        # "image" (distorted text) or "math" (arithmetic image)
-CAPTCHA_LENGTH = 6
-CAPTCHA_TTL_SECONDS = 300
+CAPTCHA_DEFAULT_TYPE = "text"         # text | math | grid | slider (users switch with tabs)
+CAPTCHA_LENGTH = 5                    # characters in a text challenge
+CAPTCHA_HARD_LENGTH = 7               # ...after CAPTCHA_HARD_AFTER_FAILURES failures (also noisier)
+CAPTCHA_HARD_AFTER_FAILURES = 2       # adaptive difficulty, counted per session
+CAPTCHA_TTL_SECONDS = 120             # a challenge expires after 2 minutes
+CAPTCHA_MAX_ATTEMPTS = 3              # wrong answers before a challenge is burned
+CAPTCHA_SLIDER_TOLERANCE = 6          # px either side of the gap
+CAPTCHA_SLIDER_MIN_DRAG_MS = 250      # faster than this is not a human drag
+CAPTCHA_SLIDER_MIN_MOVES = 5          # pointer-move events during the drag
 CAPTCHA_FONT = BASE_DIR / "static" / "fonts" / "DejaVuSans-Bold.ttf"
-CAPTCHA_LOGIN_AFTER_FAILURES = 2      # login shows a CAPTCHA after N failures from the IP/session
-FORM_MIN_FILL_SECONDS = 2             # bots submit forms faster than any human
+CAPTCHA_LOGIN_AFTER_FAILURES = 3      # login shows a CAPTCHA after 3 failed logins from the same IP
+FORM_MIN_FILL_SECONDS = 3             # bots submit forms faster than any human
 
 
 # --------------------------------------------------------------------------

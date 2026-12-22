@@ -55,7 +55,7 @@ class UserModelTests(TestCase):
         cache.clear()
         User.objects.create_user("alice", "a@example.com", STRONG_PASSWORD)
         self.client.post(reverse("accounts:login"),
-                         {"username": "alice", "password": STRONG_PASSWORD, **bot_fields()})
+                         {"username": "alice", "password": STRONG_PASSWORD, **bot_fields(self.client)})
         self.assertEqual(User.objects.get(username="alice").last_login_ip, "127.0.0.1")
 
 

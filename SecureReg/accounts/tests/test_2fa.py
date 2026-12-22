@@ -85,7 +85,7 @@ class TwoFactorFlowTests(TestCase):
 
     def password_step(self):
         return self.client.post(reverse("accounts:login"),
-                                {"username": "alice", "password": STRONG_PASSWORD, **bot_fields()})
+                                {"username": "alice", "password": STRONG_PASSWORD, **bot_fields(self.client)})
 
     def test_setup_stores_encrypted_secret(self):
         secret, codes = self.enable_2fa()

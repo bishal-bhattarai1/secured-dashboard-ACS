@@ -1,27 +1,67 @@
-{# Anti-bot widget: honeypot + signed timestamp + optional CAPTCHA (see captcha/forms.py). #}
+{# Anti-bot widget: honeypot + signed timestamp + CAPTCHA (captcha/forms.py). Driven by static/js/captcha.js. #}
 {{ form.form_ts }}
 {# Honeypot: hidden from humans with CSS (not type=hidden, which bots skip). #}
 <div class="hp" aria-hidden="true">
   <label for="{{ form.website.id_for_label }}">{{ form.website.label }}</label>{{ form.website }}
 </div>
 {% if form.require_captcha %}
-  {% with challenge=form.captcha_challenge %}
-  <div class="captcha field{% if form.captcha_answer.errors %} has-error{% endif %}" id="captcha-box"
-       data-new-url="{% url 'captcha:new' %}">
-    <label for="{{ form.captcha_answer.id_for_label }}">Security check</label>
-    <p class="muted small" id="captcha-hint">{% if challenge.kind == "math" %}Solve the sum shown in the image.{% else %}Type the characters in the image (not case-sensitive).{% endif %}</p>
-    <div class="captcha-row">
-      <img id="captcha-image" src="{% url 'captcha:image' challenge.key %}" alt="CAPTCHA challenge image" width="240" height="80">
-      <div class="captcha-actions">
-        <button type="button" class="btn btn-secondary btn-small" id="captcha-refresh" aria-label="New challenge">↻ New</button>
-        <button type="button" class="btn btn-secondary btn-small" id="captcha-switch"
-                data-kind="{{ challenge.kind }}">{% if challenge.kind == "math" %}Use text instead{% else %}Use a maths question{% endif %}</button>
+{% with p=form.captcha_challenge.payload %}
+<fieldset class="captcha field{% if form.captcha.errors %} has-error{% endif %}" id="captcha-box"
+          data-new-url="{% url 'captcha:new' %}" data-type="{{ p.type }}"
+          data-piece-y="{{ p.piece_y|default_if_none:'' }}" data-piece-size="{{ p.piece_size|default_if_none:'' }}"
+          data-width="{{ p.width|default_if_none:'' }}" data-height="{{ p.height|default_if_none:'' }}">
+  <legend>Security check</legend>
+
+  <div class="captcha-tabs" role="tablist" aria-label="Security check type">
+    <button type="button" role="tab" class="captcha-tab" data-type="text" aria-controls="captcha-panel"
+            aria-selected="{% if p.type == 'text' %}true{% else %}false{% endif %}">Text</button>
+    <button type="button" role="tab" class="captcha-tab" data-type="math" aria-controls="captcha-panel"
+            aria-selected="{% if p.type == 'math' %}true{% else %}false{% endif %}">Maths</button>
+    <button type="button" role="tab" class="captcha-tab" data-type="grid" aria-controls="captcha-panel"
+            aria-selected="{% if p.type == 'grid' %}true{% else %}false{% endif %}">Shapes</button>
+    <button type="button" role="tab" class="captcha-tab" data-type="slider" aria-controls="captcha-panel"
+            aria-selected="{% if p.type == 'slider' %}true{% else %}false{% endif %}">Slider</button>
+    <button type="button" class="btn btn-secondary btn-small captcha-refresh" id="captcha-refresh"
+            aria-label="Get a new security check">↻ New</button>
+  </div>
+  <noscript><p class="muted small">Shapes and Slider need JavaScript - use Text or Maths.</p></noscript>
+
+  <div id="captcha-panel" role="tabpanel">
+    <p class="captcha-prompt" id="captcha-prompt" aria-live="polite">{{ p.prompt }}</p>
+    <p class="muted small" id="captcha-hard" {% if not p.hard %}hidden{% endif %}>Made a little harder after failed attempts.</p>
+
+    <div class="captcha-stage" id="captcha-stage">
+      <img id="captcha-image" src="{{ p.image }}" alt="{{ p.alt }}">
+      <div class="captcha-grid" id="captcha-grid" role="group" aria-label="Shape tiles - select every matching tile"
+           {% if p.type != "grid" %}hidden{% endif %}>
+        {% for i in "012345678" %}
+          <button type="button" class="captcha-tile" data-index="{{ i }}" aria-pressed="false"
+                  aria-label="Tile {{ forloop.counter }} of 9"></button>
+        {% endfor %}
+      </div>
+      <img id="captcha-piece" class="captcha-piece" src="{{ p.piece|default:'' }}" alt="" {% if p.type != "slider" %}hidden{% endif %}>
+    </div>
+
+    <div class="captcha-slider" id="captcha-slider" {% if p.type != "slider" %}hidden{% endif %}>
+      <div class="slider-track" id="slider-track">
+        <div class="slider-handle" id="slider-handle" role="slider" tabindex="0"
+             aria-label="Puzzle piece position. Use the left and right arrow keys to move the piece into the gap."
+             aria-valuemin="0" aria-valuemax="{{ p.width|default:0 }}" aria-valuenow="0">⇢</div>
       </div>
     </div>
-    <input type="hidden" name="captcha_key" id="captcha-key" value="{{ challenge.key }}">
-    <input type="hidden" name="captcha_type" id="captcha-type" value="{{ challenge.kind }}">
-    {{ form.captcha_answer }}
-    {% for error in form.captcha_answer.errors %}<small class="error">{{ error }}</small>{% endfor %}
+
+    <div class="captcha-answer" id="captcha-answer-wrap" {% if p.type == "grid" or p.type == "slider" %}hidden{% endif %}>
+      <label for="id_captcha_answer" class="sr-only">Your answer</label>
+      <input type="text" name="captcha_answer" id="id_captcha_answer" maxlength="40" autocomplete="off"
+             autocapitalize="characters" spellcheck="false" placeholder="Type your answer"
+             aria-describedby="captcha-prompt">
+    </div>
   </div>
-  {% endwith %}
+
+  <input type="hidden" name="captcha_key" id="captcha-key" value="{{ p.key }}">
+  <input type="hidden" name="captcha_type" id="captcha-type" value="{{ p.type }}">
+  <input type="hidden" name="captcha_telemetry" id="captcha-telemetry" value="">
+  {% for error in form.captcha.errors %}<small class="error" role="alert">{{ error }}</small>{% endfor %}
+</fieldset>
+{% endwith %}
 {% endif %}

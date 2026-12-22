@@ -16,6 +16,7 @@ from django.shortcuts import redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods, require_POST
 
+from captcha import service as captcha_service
 from monitoring.audit import log_event
 from monitoring.models import SecurityEvent
 from monitoring.utils import get_client_ip
@@ -32,8 +33,8 @@ MAX_2FA_ATTEMPTS = 5
 
 
 def _captcha_kind(request):
-    kind = request.POST.get("captcha_type") or request.GET.get("captcha_type")
-    return kind if kind in ("image", "math") else settings.CAPTCHA_DEFAULT_TYPE
+    # The type the user last picked with the tabs, so a re-rendered form keeps it.
+    return captcha_service.normalise_kind(request.POST.get("captcha_type") or request.GET.get("captcha_type"))
 
 
 def _safe_next(request, default="accounts:dashboard"):

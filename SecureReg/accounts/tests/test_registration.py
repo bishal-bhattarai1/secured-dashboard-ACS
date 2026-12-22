@@ -19,7 +19,7 @@ class RegistrationTests(TestCase):
 
     def post(self, **overrides):
         data = {"username": "alice", "email": "Alice@Example.com",
-                "password1": STRONG_PASSWORD, "password2": STRONG_PASSWORD, **bot_fields()}
+                "password1": STRONG_PASSWORD, "password2": STRONG_PASSWORD, **bot_fields(self.client)}
         data.update(overrides)
         return self.client.post(URL, data)
 
@@ -76,13 +76,33 @@ class RegistrationTests(TestCase):
         self.assertFalse(User.objects.exists())
 
     def test_wrong_captcha_rejected(self):
-        data = bot_fields(solve=False)
+        data = bot_fields(self.client, solve=False)
         self.post(**data)
         self.assertFalse(User.objects.exists())
         self.assertTrue(SecurityEvent.objects.filter(event_type="captcha_failed").exists())
 
+    def test_register_with_grid_and_slider(self):
+        for n, (kind, answer) in enumerate((("grid", "2,5,8"), ("slider", "140"))):
+            fields = bot_fields(self.client, kind=kind, answer=answer)
+            self.post(username=f"user{n}", email=f"user{n}@example.com", **fields)
+        self.assertEqual(User.objects.count(), 2)
+
+    def test_slider_bot_drag_rejected(self):
+        fields = bot_fields(self.client, kind="slider", answer="140")
+        fields["captcha_telemetry"] = '{"input": "pointer", "duration": 900, "moves": 30, "y_var": 0}'
+        self.post(**fields)
+        self.assertFalse(User.objects.exists())
+        self.assertTrue(SecurityEvent.objects.filter(event_type="captcha_bot_drag").exists())
+
+    def test_under_three_seconds_rejected(self):
+        from django.core import signing
+        import time
+        from captcha.forms import TIMESTAMP_SALT
+        self.post(form_ts=signing.dumps(time.time() - 2.5, salt=TIMESTAMP_SALT))
+        self.assertFalse(User.objects.exists())
+
     def test_captcha_cannot_be_replayed(self):
-        fields = bot_fields()
+        fields = bot_fields(self.client)
         self.post(**fields)
         self.post(username="bob", email="bob@example.com", **fields)   # same solved captcha again
         self.assertEqual(User.objects.count(), 1)

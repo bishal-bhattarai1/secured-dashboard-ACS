@@ -2,7 +2,7 @@ from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -21,7 +21,7 @@ class LoginTests(TestCase):
         self.user = User.objects.create_user("alice", "alice@example.com", STRONG_PASSWORD)
 
     def login(self, password=STRONG_PASSWORD, username="alice", **extra):
-        return self.client.post(URL, {"username": username, "password": password, **bot_fields(), **extra})
+        return self.client.post(URL, {"username": username, "password": password, **bot_fields(self.client), **extra})
 
     def test_login_success_and_case_insensitive_username(self):
         resp = self.login(username="ALICE")
@@ -71,10 +71,12 @@ class LoginTests(TestCase):
     def test_captcha_required_after_failures(self):
         self.login(password="bad-password-1")
         self.login(password="bad-password-2")
+        self.assertNotContains(self.client.get(URL), "captcha-image")   # 2 failures: no CAPTCHA yet
+        self.login(password="bad-password-3")
         resp = self.client.get(URL)
-        self.assertContains(resp, "captcha-image")
+        self.assertContains(resp, "captcha-image")                        # 3 failures from this IP: CAPTCHA
         # Without a valid captcha, even the right password fails now.
-        fields = bot_fields(solve=False)
+        fields = bot_fields(self.client, solve=False)
         resp = self.client.post(URL, {"username": "alice", "password": STRONG_PASSWORD, **fields})
         self.assertEqual(resp.status_code, 200)
 
@@ -110,6 +112,9 @@ class LoginTests(TestCase):
         self.assertRedirects(resp, URL)
 
 
+# Minimum password age is tested in test_password_policy.py; switched off here
+# so these tests can change the password several times in a row.
+@override_settings(PASSWORD_MIN_AGE=timedelta(0))
 class PasswordChangeTests(TestCase):
     def setUp(self):
         cache.clear()
