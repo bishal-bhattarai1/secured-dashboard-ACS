@@ -1,0 +1,198 @@
+SecureReg - Secure User Registration System
+CET324 Advanced Cyber Security
+Python 3 + Django 5.2 LTS + SQLite
+==========================================================================
+
+1. QUICK START
+--------------------------------------------------------------------------
+    python -m venv venv
+    source venv/bin/activate          (Windows: venv\Scripts\activate)
+    pip install -r requirements.txt
+    python manage.py migrate
+    python manage.py createsuperuser  (optional - an admin-role account for the security monitor)
+    python manage.py runserver
+
+Open http://127.0.0.1:8000/
+
+On first run, settings.py (python-dotenv) creates a .env file with three
+random secrets made by Python's `secrets` module - SECRET_KEY,
+PASSWORD_PEPPER and FERNET_KEY - plus DEBUG=True for local development.
+.env.example (the template for servers) has DEBUG=False. Keep .env private.
+If you delete .env after users have registered, their passwords, emails and
+2FA secrets can no longer be read or checked, because the pepper and
+encryption key are gone.
+
+Pages
+    /accounts/register/        create an account
+    /accounts/login/           sign in (with 2FA if turned on)
+    /accounts/dashboard/       account overview and recent activity
+    /accounts/2fa/             set up / remove two-factor authentication
+    /accounts/password/change/ change password
+    /monitoring/dashboard/     security monitor (role "admin" only)
+    /secure-admin/             Django admin (path set by DJANGO_ADMIN_URL)
+
+Tests and benchmark
+    python manage.py test      (91 tests across accounts, captcha, monitoring)
+    python benchmark.py        (hashing cost, Argon2 tuning, strength estimator, CAPTCHA)
+
+
+2. PROJECT STRUCTURE
+--------------------------------------------------------------------------
+securereg/settings.py   ALL security settings, each commented with its reason
+accounts/
+    models.py           custom User (encrypted email, role, lockout, 2FA), PasswordHistory, BackupCode
+    forms.py            registration / login / 2FA forms (server-side validation)
+    validators.py       custom password validators extending Django's
+    password_strength.py  pattern-aware strength estimator (zxcvbn-style)
+    hashers.py          Argon2id + secret pepper (extends Argon2PasswordHasher)
+    backends.py         ModelBackend + account lockout with exponential back-off
+    totp.py             RFC 6238 TOTP, written from the RFC (standard library only)
+    crypto.py           Fernet field encryption + HMAC-SHA256 blind index
+    ratelimit.py        per-IP rate limiting decorator
+    middleware.py       CSP / security headers, session idle timeout
+    views.py, urls.py, admin.py, tests/
+captcha/
+    generator.py        Pillow image rendering: distorted text and maths types
+    service.py          create / validate challenges (single-use, hashed answers)
+    forms.py            BotProtectionMixin: honeypot + signed timestamp + CAPTCHA
+    models.py, views.py, urls.py, tests/
+monitoring/
+    audit.py            log_event(): DB audit trail + JSON log file
+    ids.py              intrusion detection rules and automatic IP blocking
+    middleware.py       block listed IPs, detect SQLi/XSS/traversal payloads
+    views.py            admin-role security dashboard (Chart.js), error pages
+    logging_utils.py    JSON log formatter
+    utils.py            safe client-IP detection, log sanitising
+templates/              base.html + per-app templates (no inline JS/CSS)
+static/                 css/style.css, js/strength.js, js/captcha.js,
+                        js/dashboard.js, js/chart.umd.min.js (local copy),
+                        fonts/DejaVuSans-Bold.ttf (CAPTCHA font)
+data/common_passwords.txt  SecLists 10k most common passwords
+logs/                   security.log (JSON lines) and app.log, created at runtime
+
+
+3. SECURITY CONTROLS - WHAT, WHERE, WHY
+--------------------------------------------------------------------------
+Built-in Django features used:
+  * CSRF middleware, token on every form; CSRF failures logged as events
+  * ORM parameterised queries (SQL injection) and template auto-escaping (XSS)
+  * Password validators: MinimumLength(12), CommonPassword(10k list),
+    UserAttributeSimilarity, Numeric
+  * Argon2PasswordHasher (extended), automatic hash upgrade at login
+  * login() rotates the session key (session fixation);
+    update_session_auth_hash() signs out other sessions after a password change
+  * SecurityMiddleware (nosniff, referrer policy, COOP, HSTS/SSL redirect)
+  * X-Frame-Options: DENY (clickjacking)
+  * Admin, plus the read-only audit log in the admin
+
+Custom extensions:
+  Custom user model (accounts/models.py, AUTH_USER_MODEL = "accounts.User")
+  * Extends AbstractUser with: email_encrypted, email_index, password_changed_at,
+    failed_login_count, locked_until, totp_secret_encrypted, totp_enabled,
+    role ("user"/"admin"), last_login_ip (+ lockout_count, totp_last_used_step).
+  * Email encrypted at rest with Fernet (AES-128-CBC + HMAC-SHA256). There is
+    NO plaintext email column. A `User.email` property encrypts and decrypts it
+    transparently.
+  * email_index = HMAC-SHA256(key derived from FERNET_KEY, lowercased email):
+    a deterministic, keyed "blind index", so the database can enforce UNIQUE
+    and look users up by email without storing it in clear.
+  * role drives access control: only admins (or superusers) can open the
+    security monitor. createsuperuser makes role=admin.
+  * Django ORM only, no raw SQL: values are always bound parameters, which
+    prevents SQL injection.
+
+  Registration
+  * Username allow-list [A-Za-z0-9_.-], 3-30 characters, case-insensitive unique
+    (enforced by a DB constraint). Blocks homoglyph look-alike names.
+  * Email normalised to lowercase, unique.
+  * Live strength meter, show/hide toggle, "passwords match" indicator,
+    generator using crypto.getRandomValues with rejection sampling (no modulo bias).
+  * Server re-checks everything; the JavaScript only helps the user.
+
+  Password policy (NIST SP 800-63B style)
+  * 12-128 characters. The upper limit prevents hash-DoS.
+  * Pattern-aware (zxcvbn-style) strength score >= 60/100, where the score is
+    the effective entropy in bits (accounts/password_strength.py):
+      - naive entropy = length x log2(pool); pool = lower 26 + upper 26 +
+        digits 10 + symbols 33 + other Unicode 100
+      - each weak pattern costs only its real entropy: common-list words by
+        rank (also after undoing leetspeak), the user's username/email,
+        keyboard walks (qwerty, asdf, 1qaz), sequences (abcd, 9876),
+        repeats (aaaa, abcabc) and years 1950-2039
+      - non-overlapping patterns are chosen greedily, biggest saving first
+      - exact common password capped at 5 bits; common word + decoration
+        ("Password2024!") capped at 30 bits
+      - bands: Very weak <28, Weak <36, Fair <60, Strong <80, Very strong 80+
+      - crack times: online rate-limited (100/hour), offline Argon2id
+        (1e4/s), offline fast hash on a GPU (1e10/s)
+  * Live meter: POST /api/password-strength/ (CSRF protected, rate limited
+    60/min, password never in a URL or log), called with a 250 ms debounce.
+    Shows bar, label, bits, crack times, 8-item checklist, warnings and
+    suggestions.
+  * Common passwords blocked twice: Django's built-in list (~20k) and our
+    SecLists 10k list, which also catches leetspeak ("P@ssw0rd").
+  * Username / email (and its parts) may not appear anywhere in the password
+    (NoUsernameInPasswordValidator) - Django's similarity check misses
+    "MyNameIsAlice!42".
+  * No reuse of the current password or the last 5 (compared against stored hashes).
+  * All validators are in AUTH_PASSWORD_VALIDATORS, so they run on
+    registration, password change, the admin and createsuperuser.
+  * Optional Have I Been Pwned check using k-anonymity (HIBP_CHECK_ENABLED=1).
+
+  Storage
+  * Argon2id, 64 MiB memory, 3 passes, 4 lanes; random salt per hash.
+  * Secret PEPPER (HMAC-SHA256) kept in .env, not in the database: a leaked
+    database alone cannot be cracked.
+  * Email addresses and TOTP secrets encrypted with Fernet (FERNET_KEY in .env).
+  * Backup codes and CAPTCHA answers stored only as hashes.
+
+  Authentication
+  * One generic login error message (no user enumeration) and equal timing
+    for unknown users.
+  * Account lockout after 5 failures: 1 min, 2, 4 ... capped at 1 hour. Lives in
+    the auth backend, so it also protects the admin.
+  * CAPTCHA on login after 2 failures from an IP.
+  * TOTP 2FA (RFC 6238): QR setup, verified before it is turned on, replay
+    protection, 5 tries per login, 8 single-use backup codes. Turning it off
+    needs the password and a current code.
+  * Open-redirect protection on ?next=. Logout is POST-only.
+  * Sessions: HttpOnly, SameSite=Strict, Secure (with HTTPS), 15-minute idle
+    timeout, 8-hour absolute lifetime.
+
+  Anti-automation
+  * CAPTCHA types: distorted text image, or a maths question as an image
+    (accessibility alternative). Server-side, single-use, 5-minute expiry,
+    rate-limited.
+  * Honeypot field (bots get blocked) and signed minimum fill time (2 seconds).
+  * Rate limits per IP: login 10/min, register 5/min, 2FA 5/min, others too
+    (HTTP 429 with Retry-After).
+
+  Monitoring and intrusion detection
+  * Every security event goes to the SecurityEvent table and to
+    logs/security.log as JSON. Secrets are redacted, CR/LF stripped (stops log
+    injection), and files rotate.
+  * IDS rules: brute force (15 failures/10 min/IP), credential stuffing
+    (5 usernames/IP), distributed attack on one account (5 IPs), repeated
+    SQLi/XSS/traversal probes, honeypot. Offending IPs are blocked for 30 minutes.
+  * X-Forwarded-For is trusted only with TRUSTED_PROXY_COUNT (stops IP spoofing).
+  * Admin-role dashboard: 24-hour stats, Chart.js charts (served locally, no CDN),
+    top failing IPs, blocked IPs with unblock, recent events. Non-admin
+    access attempts are logged.
+  * Users see their own recent account activity on their dashboard.
+
+  HTTP hardening
+  * Strict CSP: no 'unsafe-inline'; all JS and CSS are external files from 'self'.
+  * Permissions-Policy, CORP, no-store on HTML pages, 64 KB request limit,
+    DEBUG off by default, generic error pages, ALLOWED_HOSTS.
+
+
+4. PRODUCTION NOTES
+--------------------------------------------------------------------------
+  * Set USE_HTTPS=1 behind TLS: Secure cookies, HSTS and the HTTPS redirect.
+    With that set, `python manage.py check --deploy` reports no warnings.
+  * Run with gunicorn/uwsgi, `python manage.py collectstatic`, and use Redis
+    for the cache so rate limits are shared between worker processes.
+  * Store the .env secrets in a secrets manager. Back up the pepper and the
+    encryption key: without them, passwords and 2FA secrets cannot be verified.
+  * The Django admin uses a few inline styles that the strict CSP blocks, so
+    a few admin widgets look plain. This is cosmetic only.

@@ -1,0 +1,26 @@
+{# Live strength meter. Filled in by strength.js from POST /api/password-strength/; the server re-checks everything on submit. #}
+<div class="strength" id="strength" aria-live="polite">
+  <div class="strength-bar" role="presentation"><div class="strength-fill" id="strength-fill"></div></div>
+  <div class="strength-row">
+    <span class="strength-label" id="strength-label">Enter a password</span>
+    <span class="strength-bits" id="strength-bits"></span>
+  </div>
+  <dl class="crack-times" id="strength-times" hidden>
+    <div><dt>Online, rate-limited</dt><dd id="crack-online">-</dd></div>
+    <div><dt>Offline, Argon2id</dt><dd id="crack-offline-slow">-</dd></div>
+    <div><dt>Offline, fast hash</dt><dd id="crack-offline-fast">-</dd></div>
+  </dl>
+  <ul class="checklist" id="strength-checklist">
+    <li data-rule="length">At least {{ min_length|default:12 }} characters</li>
+    <li data-rule="lower">Lowercase letter</li>
+    <li data-rule="upper">Uppercase letter</li>
+    <li data-rule="digit">Number</li>
+    <li data-rule="symbol">Symbol</li>
+    <li data-rule="not_common">Not a common password</li>
+    <li data-rule="no_username">Does not contain your username or email</li>
+    <li data-rule="strong_enough">Strong enough (score 60+)</li>
+  </ul>
+  <p class="muted small checklist-note">Length and the last three are required; character types just help.</p>
+  <ul class="warnings" id="strength-warnings"></ul>
+  <ul class="suggestions" id="strength-suggestions"></ul>
+</div>

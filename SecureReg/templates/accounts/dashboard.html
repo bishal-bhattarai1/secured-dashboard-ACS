@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<h1>Welcome, {{ user.username }}</h1>
+<div class="grid grid-3">
+  <div class="card stat">
+    <span class="stat-label">Two-factor authentication</span>
+    {% if user.totp_enabled %}<span class="badge badge-ok">Enabled</span>
+    {% else %}<span class="badge badge-warn">Off</span>
+      <a class="btn btn-small" href="{% url 'accounts:setup_2fa' %}">Turn on 2FA</a>{% endif %}
+  </div>
+  <div class="card stat">
+    <span class="stat-label">Password last changed</span>
+    <strong>{{ user.password_changed_at|date:"j M Y, H:i" }}</strong>
+    <a href="{% url 'accounts:change_password' %}">Change password</a>
+  </div>
+  <div class="card stat">
+    <span class="stat-label">Email</span>
+    <strong>{{ user.email }}</strong>
+    <span class="muted small">Member since {{ user.date_joined|date:"j M Y" }}</span>
+  </div>
+</div>
+
+<section class="card">
+  <h2>Recent account activity</h2>
+  <p class="muted small">If you see activity you do not recognise, change your password and turn on 2FA.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Time</th><th>Event</th><th>IP address</th></tr></thead>
+      <tbody>
+      {% for e in activity %}
+        <tr><td>{{ e.timestamp|date:"j M Y H:i:s" }}</td><td><code>{{ e.event_type }}</code></td><td>{{ e.ip_address|default:"-" }}</td></tr>
+      {% empty %}<tr><td colspan="3" class="muted">No activity yet.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

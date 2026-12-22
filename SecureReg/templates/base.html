@@ -1,0 +1,52 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {# SECURITY: no inline <script> or <style> anywhere - the strict CSP would block them. #}
+  <title>{% block title %}SecureReg{% endblock %} · SecureReg</title>
+  <link rel="stylesheet" href="{% static 'css/style.css' %}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">◆</span> SecureReg</a>
+    <nav class="nav">
+      {% if user.is_authenticated %}
+        <a href="{% url 'accounts:dashboard' %}">Dashboard</a>
+        <a href="{% url 'accounts:setup_2fa' %}">Two-factor</a>
+        <a href="{% url 'accounts:change_password' %}">Password</a>
+        {% if user.is_admin %}<a href="{% url 'monitoring:dashboard' %}">Security monitor</a>{% endif %}
+        {# Logout is a POST form with a CSRF token - a GET link could be triggered cross-site. #}
+        <form method="post" action="{% url 'accounts:logout' %}" class="inline-form">
+          {% csrf_token %}<button type="submit" class="btn btn-ghost">Sign out</button>
+        </form>
+      {% else %}
+        <a href="{% url 'accounts:login' %}">Sign in</a>
+        <a href="{% url 'accounts:register' %}" class="btn btn-small">Create account</a>
+      {% endif %}
+    </nav>
+  </header>
+
+  {% if demo_mode %}
+    <div class="demo-banner" role="status">DEMO MODE - passwords expire after 3 minutes and lockouts last 1 minute. Not for real use.</div>
+  {% endif %}
+  {% if password_expiry_warning %}
+    <div class="expiry-banner" role="status">
+      Your password expires in {{ password_expires_at|timeuntil }}.
+      <a href="{% url 'accounts:change_password' %}">Change it now</a>
+    </div>
+  {% endif %}
+
+  <main class="container {% block container_class %}{% endblock %}">
+    {% if messages %}
+      <div class="messages" role="status">
+        {% for message in messages %}<div class="alert alert-{{ message.tags }}">{{ message }}</div>{% endfor %}
+      </div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="footer">CET324 Advanced Cyber Security · Secure User Registration System</footer>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,303 @@
+"""
+accounts/views.py - registration, login (+2FA), logout, dashboard,
+password change and 2FA management.
+"""
+import json
+import time
+
+import segno
+from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth import get_user_model, login, logout, update_session_auth_hash
+from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
+from django.http import JsonResponse
+from django.shortcuts import redirect, render
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.http import require_http_methods, require_POST
+
+from monitoring.audit import log_event
+from monitoring.models import SecurityEvent
+from monitoring.utils import get_client_ip
+
+from . import crypto, totp
+from .forms import Disable2FAForm, LoginForm, RegistrationForm, SecurePasswordChangeForm, TOTPCodeForm
+from .models import BackupCode, PasswordHistory
+from .password_strength import estimate_strength, load_wordlist
+from .ratelimit import rate_limit
+
+User = get_user_model()
+BACKEND = "accounts.backends.LockoutModelBackend"
+MAX_2FA_ATTEMPTS = 5
+
+
+def _captcha_kind(request):
+    kind = request.POST.get("captcha_type") or request.GET.get("captcha_type")
+    return kind if kind in ("image", "math") else settings.CAPTCHA_DEFAULT_TYPE
+
+
+def _safe_next(request, default="accounts:dashboard"):
+    """
+    SECURITY: OPEN-REDIRECT protection. A link like /login?next=https://evil.com
+    would send users to a phishing site after a genuine login. Only
+    same-host relative URLs are allowed.
+    """
+    nxt = request.POST.get("next") or request.GET.get("next")
+    if nxt and url_has_allowed_host_and_scheme(nxt, allowed_hosts={request.get_host()},
+                                               require_https=request.is_secure()):
+        return nxt
+    return default
+
+
+def _complete_login(request, user, method):
+    """
+    SECURITY: django.contrib.auth.login() rotates the session key, which
+    prevents SESSION FIXATION (an attacker planting a known session id in the
+    victim's browser before they log in).
+    """
+    login(request, user, backend=BACKEND)
+    user.last_login_ip = get_client_ip(request)
+    user.save(update_fields=["last_login_ip"])
+    request.session["last_activity"] = int(time.time())
+    cache.delete(f"login_failures:{get_client_ip(request)}")
+    log_event(request, "login_success", username=user.username, method=method)
+
+
+# --------------------------------------------------------------- register
+@require_http_methods(["GET", "POST"])
+@rate_limit("register", methods=("POST",))
+def register(request):
+    if request.user.is_authenticated:
+        return redirect("accounts:dashboard")
+    kind = _captcha_kind(request)
+    if request.method == "POST":
+        form = RegistrationForm(request.POST, request=request, captcha_kind=kind)
+        if form.is_valid():
+            user = form.save()
+            log_event(request, "registration_success", username=user.username)
+            messages.success(request, "Account created. Please sign in.")
+            return redirect("accounts:login")
+        # Log the failure with field NAMES only - never the submitted values.
+        log_event(request, "registration_failed", username=request.POST.get("username", ""),
+                  fields=",".join(sorted(form.errors.keys())))
+    else:
+        form = RegistrationForm(request=request, captcha_kind=kind)
+    return render(request, "accounts/register.html", {"form": form, "captcha_kind": kind})
+
+
+# ------------------------------------------------------------------ login
+@require_http_methods(["GET", "POST"])
+@rate_limit("login", methods=("POST",))
+def login_view(request):
+    if request.user.is_authenticated:
+        return redirect("accounts:dashboard")
+    kind = _captcha_kind(request)
+    fail_key = f"login_failures:{get_client_ip(request)}"
+    # SECURITY: CAPTCHA only after a few failures - no friction for normal
+    # users, but automated guessing quickly hits a challenge.
+    require_captcha = cache.get(fail_key, 0) >= settings.CAPTCHA_LOGIN_AFTER_FAILURES
+
+    if request.method == "POST":
+        form = LoginForm(request.POST, request=request, captcha_kind=kind, require_captcha=require_captcha)
+        if form.is_valid():
+            user = form.user
+            if user.totp_enabled:
+                # Password OK but 2FA still required: do NOT log in yet. Store a
+                # short-lived "pending" marker, and rotate the session key.
+                request.session.cycle_key()
+                request.session["pending_2fa"] = {"uid": user.pk, "ts": int(time.time()), "attempts": 0,
+                                                  "next": _safe_next(request, "")}
+                log_event(request, "login_password_ok_2fa_pending", username=user.username)
+                return redirect("accounts:verify_2fa")
+            _complete_login(request, user, method="password")
+            return redirect(_safe_next(request))
+        cache.set(fail_key, cache.get(fail_key, 0) + 1, timeout=3600)
+        if not form.require_captcha and cache.get(fail_key, 0) >= settings.CAPTCHA_LOGIN_AFTER_FAILURES:
+            # Re-render with a CAPTCHA from now on.
+            form.require_captcha = True
+    else:
+        form = LoginForm(request=request, captcha_kind=kind, require_captcha=require_captcha)
+    return render(request, "accounts/login.html", {"form": form, "captcha_kind": kind,
+                                                   "next": request.GET.get("next", "")})
+
+
+@require_http_methods(["GET", "POST"])
+@rate_limit("verify_2fa", methods=("POST",))
+def verify_2fa(request):
+    pending = request.session.get("pending_2fa")
+    if not pending or time.time() - pending["ts"] > settings.PENDING_2FA_TTL_SECONDS:
+        # SECURITY: the half-authenticated state expires, so an abandoned
+        # session cannot be finished later by someone else.
+        request.session.pop("pending_2fa", None)
+        messages.error(request, "Your sign-in expired. Please start again.")
+        return redirect("accounts:login")
+
+    user = User.objects.filter(pk=pending["uid"], is_active=True).first()
+    if user is None or not user.totp_enabled:
+        request.session.pop("pending_2fa", None)
+        return redirect("accounts:login")
+
+    form = TOTPCodeForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        code = form.cleaned_data["code"].strip()
+        secret = crypto.decrypt(user.totp_secret_encrypted)
+        step = totp.verify(secret, code, last_used_step=user.totp_last_used_step,
+                           window=settings.TOTP_VALID_WINDOW, period=settings.TOTP_PERIOD,
+                           digits=settings.TOTP_DIGITS)
+        method = None
+        if step is not None:
+            user.totp_last_used_step = step   # replay protection
+            user.save(update_fields=["totp_last_used_step"])
+            method = "password+totp"
+        elif len(code) > settings.TOTP_DIGITS and BackupCode.consume(user, code):
+            method = "password+backup_code"
+            remaining = user.backup_codes.filter(used_at__isnull=True).count()
+            messages.warning(request, f"Backup code used. {remaining} remaining - generate new ones if this is low.")
+
+        if method:
+            nxt = pending.get("next") or "accounts:dashboard"
+            request.session.pop("pending_2fa", None)
+            _complete_login(request, user, method=method)
+            return redirect(nxt)
+
+        # SECURITY: limit guesses per pending login (1,000,000 codes, but only 5 tries).
+        pending["attempts"] += 1
+        request.session["pending_2fa"] = pending
+        log_event(request, "2fa_failed", username=user.username, severity="warning", attempt=pending["attempts"])
+        if pending["attempts"] >= MAX_2FA_ATTEMPTS:
+            request.session.pop("pending_2fa", None)
+            log_event(request, "login_failed", username=user.username, severity="warning", reason="2fa_attempts")
+            messages.error(request, "Too many incorrect codes. Please sign in again.")
+            return redirect("accounts:login")
+        form.add_error("code", "Incorrect or already-used code.")
+    return render(request, "accounts/verify_2fa.html", {"form": form})
+
+
+@require_POST   # SECURITY: logout via GET could be triggered cross-site by an <img> tag
+def logout_view(request):
+    if request.user.is_authenticated:
+        log_event(request, "logout", username=request.user.username)
+    logout(request)   # deletes the server-side session and the cookie's validity
+    messages.info(request, "You have been signed out.")
+    return redirect("accounts:login")
+
+
+# -------------------------------------------------------------- dashboard
+@login_required
+def dashboard(request):
+    # Showing recent account activity lets users notice logins they did not make.
+    activity = SecurityEvent.objects.filter(username__iexact=request.user.username)[:10]
+    return render(request, "accounts/dashboard.html", {"activity": activity})
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+@rate_limit("change_password", methods=("POST",))
+def change_password(request):
+    form = SecurePasswordChangeForm(request.user, request.POST or None)
+    if request.method == "POST":
+        previous_hash = request.user.password
+        if form.is_valid():
+            user = form.save()
+            PasswordHistory.record(user, settings.PASSWORD_HISTORY_COUNT, previous_hash=previous_hash)
+            # SECURITY: changing the password changes the session auth hash,
+            # which INVALIDATES ALL OTHER SESSIONS (e.g. an attacker's).
+            # update_session_auth_hash keeps only THIS session logged in.
+            update_session_auth_hash(request, user)
+            request.session.cycle_key()
+            log_event(request, "password_changed", username=user.username)
+            messages.success(request, "Password changed. All other sessions have been signed out.")
+            return redirect("accounts:dashboard")
+        log_event(request, "password_change_failed", username=request.user.username, severity="warning",
+                  fields=",".join(sorted(form.errors.keys())))
+    return render(request, "accounts/change_password.html", {"form": form})
+
+
+# -------------------------------------------------------------------- 2FA
+@login_required
+@require_http_methods(["GET", "POST"])
+def setup_2fa(request):
+    user = request.user
+    if user.totp_enabled:
+        return render(request, "accounts/setup_2fa.html", {"enabled": True, "disable_form": Disable2FAForm()})
+
+    # The candidate secret is kept (encrypted) in the server-side session until
+    # the user proves their app works - 2FA is never switched on unverified.
+    enc = request.session.get("totp_setup_secret")
+    if request.method == "GET" or not enc:
+        secret = totp.generate_secret()
+        request.session["totp_setup_secret"] = crypto.encrypt(secret)
+    else:
+        secret = crypto.decrypt(enc)
+
+    form = TOTPCodeForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        step = totp.verify(secret, form.cleaned_data["code"], window=settings.TOTP_VALID_WINDOW,
+                           period=settings.TOTP_PERIOD, digits=settings.TOTP_DIGITS)
+        if step is not None:
+            user.totp_secret_encrypted = crypto.encrypt(secret)
+            user.totp_enabled = True
+            user.totp_last_used_step = step
+            user.save(update_fields=["totp_secret_encrypted", "totp_enabled", "totp_last_used_step"])
+            del request.session["totp_setup_secret"]
+            codes = totp.generate_backup_codes(settings.TOTP_BACKUP_CODE_COUNT)
+            BackupCode.create_for(user, codes)
+            log_event(request, "2fa_enabled", username=user.username)
+            # Backup codes are shown exactly ONCE; only their hashes are stored.
+            return render(request, "accounts/backup_codes.html", {"codes": codes})
+        form.add_error("code", "That code is not valid. Check your phone's clock and try again.")
+
+    uri = totp.provisioning_uri(secret, user.username, settings.TOTP_ISSUER, settings.TOTP_DIGITS, settings.TOTP_PERIOD)
+    qr = segno.make(uri, error="m").svg_data_uri(scale=5, border=2)
+    # Secret shown in groups of 4 for manual entry if the QR cannot be scanned.
+    pretty = " ".join(secret[i:i + 4] for i in range(0, len(secret), 4))
+    return render(request, "accounts/setup_2fa.html", {"enabled": False, "qr": qr, "secret": pretty, "form": form})
+
+
+@login_required
+@require_POST
+def disable_2fa(request):
+    """SECURITY: turning 2FA off needs the password AND a current code (re-authentication)."""
+    user = request.user
+    form = Disable2FAForm(request.POST)
+    ok = False
+    if form.is_valid() and user.totp_enabled and user.check_password(form.cleaned_data["password"]):
+        secret = crypto.decrypt(user.totp_secret_encrypted)
+        ok = totp.verify(secret, form.cleaned_data["code"], last_used_step=user.totp_last_used_step,
+                         window=settings.TOTP_VALID_WINDOW) is not None
+    if ok:
+        user.totp_enabled = False
+        user.totp_secret_encrypted = ""
+        user.totp_last_used_step = 0
+        user.save(update_fields=["totp_enabled", "totp_secret_encrypted", "totp_last_used_step"])
+        user.backup_codes.all().delete()
+        log_event(request, "2fa_disabled", username=user.username, severity="warning")
+        messages.success(request, "Two-factor authentication has been turned off.")
+    else:
+        log_event(request, "2fa_disable_failed", username=user.username, severity="warning")
+        messages.error(request, "Password or code incorrect - two-factor authentication is still on.")
+    return redirect("accounts:setup_2fa")
+
+
+# ---------------------------------------------------------- strength API
+@require_POST
+@rate_limit("strength_api")
+def password_strength_api(request):
+    """
+    Authoritative strength check for the live meter (debounced by strength.js).
+
+    SECURITY: POST (not GET) so the password never appears in URLs, server
+    access logs or browser history; CSRF-protected like every POST; rate
+    limited; and the password is never logged or stored.
+    """
+    try:
+        payload = json.loads(request.body or b"{}")
+    except ValueError:
+        return JsonResponse({"error": "invalid JSON"}, status=400)
+    password = str(payload.get("password", ""))[: settings.PASSWORD_MAX_LENGTH]
+    user_inputs = [str(payload.get("username", ""))[:30], str(payload.get("email", ""))[:254]]
+    if request.user.is_authenticated:
+        user_inputs += [request.user.username, request.user.email]
+    result = estimate_strength(password, load_wordlist(str(settings.COMMON_PASSWORDS_FILE)), user_inputs,
+                               min_length=settings.PASSWORD_MIN_LENGTH, min_score=settings.PASSWORD_MIN_SCORE)
+    return JsonResponse(result)

@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Security monitor{% endblock %}
+{% block content %}
+<h1>Security monitor <span class="muted small">last 24 hours</span></h1>
+<div class="grid grid-6">
+  <div class="card stat"><span class="stat-label">Successful logins</span><strong class="stat-num">{{ stats.logins_ok }}</strong></div>
+  <div class="card stat"><span class="stat-label">Failed logins</span><strong class="stat-num warn">{{ stats.logins_failed }}</strong></div>
+  <div class="card stat"><span class="stat-label">Registrations</span><strong class="stat-num">{{ stats.registrations }}</strong></div>
+  <div class="card stat"><span class="stat-label">Account lockouts</span><strong class="stat-num warn">{{ stats.lockouts }}</strong></div>
+  <div class="card stat"><span class="stat-label">Critical alerts</span><strong class="stat-num danger">{{ stats.alerts }}</strong></div>
+  <div class="card stat"><span class="stat-label">Blocked IPs</span><strong class="stat-num danger">{{ stats.blocked_ips }}</strong></div>
+</div>
+
+<div class="grid grid-2-1">
+  <section class="card"><h2>Authentication activity (per hour)</h2>
+    <div class="chart-box"><canvas id="activity-chart" data-url="{% url 'monitoring:stats_api' %}" aria-label="Logins per hour chart" role="img"></canvas></div>
+  </section>
+  <section class="card"><h2>Events by type</h2>
+    <div class="chart-box"><canvas id="types-chart" aria-label="Events by type chart" role="img"></canvas></div>
+  </section>
+</div>
+
+<div class="grid grid-2">
+  <section class="card"><h2>Blocked IP addresses</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>IP</th><th>Reason</th><th>Until</th><th></th></tr></thead>
+      <tbody>{% for b in blocked %}
+        <tr><td><code>{{ b.ip_address }}</code></td><td>{{ b.reason }}</td><td>{{ b.blocked_until|date:"H:i" }}</td>
+          <td><form method="post" action="{% url 'monitoring:unblock_ip' b.pk %}">{% csrf_token %}
+            <button class="btn btn-secondary btn-small" type="submit">Unblock</button></form></td></tr>
+      {% empty %}<tr><td colspan="4" class="muted">No active blocks.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </section>
+  <section class="card"><h2>Top failing IPs</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>IP</th><th>Failed logins</th></tr></thead>
+      <tbody>{% for r in top_ips %}<tr><td><code>{{ r.ip_address }}</code></td><td>{{ r.n }}</td></tr>
+      {% empty %}<tr><td colspan="2" class="muted">None.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </section>
+</div>
+
+<section class="card"><h2>Recent security events</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Time</th><th>Severity</th><th>Event</th><th>User</th><th>IP</th><th>Details</th></tr></thead>
+    <tbody>{% for e in recent_events %}
+      <tr><td>{{ e.timestamp|date:"j M H:i:s" }}</td><td><span class="badge badge-{{ e.severity }}">{{ e.severity }}</span></td>
+        <td><code>{{ e.event_type }}</code></td><td>{{ e.username|default:"-" }}</td><td>{{ e.ip_address|default:"-" }}</td>
+        <td class="small">{% for k, v in e.details.items %}{{ k }}={{ v }} {% endfor %}</td></tr>
+    {% empty %}<tr><td colspan="6" class="muted">No events yet.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'js/chart.umd.min.js' %}"></script>
+<script src="{% static 'js/dashboard.js' %}"></script>
+{% endblock %}

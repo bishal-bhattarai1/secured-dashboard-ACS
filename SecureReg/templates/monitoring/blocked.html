@@ -1,0 +1,11 @@
+{% load static %}<!DOCTYPE html>
+{# Standalone page: rendered by middleware before sessions/auth exist for this request. #}
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Access blocked · SecureReg</title><link rel="stylesheet" href="{% static 'css/style.css' %}"></head>
+<body><main class="container narrow"><section class="card center">
+  <h1 class="error-code">403</h1>
+  <p>Access from your network has been temporarily blocked because of suspicious activity.</p>
+  <p class="muted small">If you think this is a mistake, wait a while and try again, or contact the administrator.</p>
+</section></main></body>
+</html>

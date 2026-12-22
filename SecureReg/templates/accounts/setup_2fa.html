@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Two-factor authentication{% endblock %}
+{% block container_class %}narrow{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Two-factor authentication</h1>
+  {% if enabled %}
+    <p><span class="badge badge-ok">Enabled</span> Your account requires a code from your authenticator app at sign-in.</p>
+    <h2>Turn off 2FA</h2>
+    <p class="muted small">For your protection, confirm with your password and a current code.</p>
+    <form method="post" action="{% url 'accounts:disable_2fa' %}" novalidate>
+      {% csrf_token %}
+      {% include "accounts/_field.html" with field=disable_form.password %}
+      {% include "accounts/_field.html" with field=disable_form.code %}
+      <button type="submit" class="btn btn-danger btn-block">Turn off two-factor authentication</button>
+    </form>
+  {% else %}
+    <ol class="steps">
+      <li>Install an authenticator app (Google Authenticator, Microsoft Authenticator, Authy…).</li>
+      <li>Scan this QR code with the app:</li>
+    </ol>
+    <div class="qr"><img src="{{ qr }}" alt="QR code for your authenticator app" width="230" height="230"></div>
+    <p class="muted small center">Can't scan it? Enter this key manually:<br><code class="secret">{{ secret }}</code></p>
+    <form method="post" novalidate>
+      {% csrf_token %}
+      {% include "accounts/_field.html" with field=form.code %}
+      <button type="submit" class="btn btn-block">Verify and turn on</button>
+    </form>
+  {% endif %}
+</section>
+{% endblock %}

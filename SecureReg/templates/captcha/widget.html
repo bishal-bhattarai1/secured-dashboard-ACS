@@ -1,0 +1,27 @@
+{# Anti-bot widget: honeypot + signed timestamp + optional CAPTCHA (see captcha/forms.py). #}
+{{ form.form_ts }}
+{# Honeypot: hidden from humans with CSS (not type=hidden, which bots skip). #}
+<div class="hp" aria-hidden="true">
+  <label for="{{ form.website.id_for_label }}">{{ form.website.label }}</label>{{ form.website }}
+</div>
+{% if form.require_captcha %}
+  {% with challenge=form.captcha_challenge %}
+  <div class="captcha field{% if form.captcha_answer.errors %} has-error{% endif %}" id="captcha-box"
+       data-new-url="{% url 'captcha:new' %}">
+    <label for="{{ form.captcha_answer.id_for_label }}">Security check</label>
+    <p class="muted small" id="captcha-hint">{% if challenge.kind == "math" %}Solve the sum shown in the image.{% else %}Type the characters in the image (not case-sensitive).{% endif %}</p>
+    <div class="captcha-row">
+      <img id="captcha-image" src="{% url 'captcha:image' challenge.key %}" alt="CAPTCHA challenge image" width="240" height="80">
+      <div class="captcha-actions">
+        <button type="button" class="btn btn-secondary btn-small" id="captcha-refresh" aria-label="New challenge">↻ New</button>
+        <button type="button" class="btn btn-secondary btn-small" id="captcha-switch"
+                data-kind="{{ challenge.kind }}">{% if challenge.kind == "math" %}Use text instead{% else %}Use a maths question{% endif %}</button>
+      </div>
+    </div>
+    <input type="hidden" name="captcha_key" id="captcha-key" value="{{ challenge.key }}">
+    <input type="hidden" name="captcha_type" id="captcha-type" value="{{ challenge.kind }}">
+    {{ form.captcha_answer }}
+    {% for error in form.captcha_answer.errors %}<small class="error">{{ error }}</small>{% endfor %}
+  </div>
+  {% endwith %}
+{% endif %}

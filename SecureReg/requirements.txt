@@ -1,0 +1,9 @@
+# SecureReg - pinned to compatible ranges so a fresh install gets security
+# fixes (patch releases) but no breaking changes.
+Django>=5.2.8,<6.0          # 5.2 LTS (security support until April 2028); 5.2.8+ supports Python 3.14
+argon2-cffi>=23.1           # Argon2id password hashing
+cryptography>=42.0          # AES-256-GCM encryption of TOTP secrets
+Pillow>=10.4                # CAPTCHA image generation
+segno>=1.6                  # QR codes for 2FA setup (pure Python, no network)
+python-dotenv>=1.0          # load secrets from .env
+whitenoise>=6.6             # serve static files safely without DEBUG
