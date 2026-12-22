@@ -75,11 +75,41 @@ class RegistrationForm(BotProtectionMixin):
         return cleaned
 
     def save(self):
+        """Create the account at once. Sign-up uses email verification instead
+        (accounts/email_otp.py + create_verified_user), so this is for scripts/tests."""
         user = User(username=self.cleaned_data["username"], email=self.cleaned_data["email"])
         user.set_password(self.cleaned_data["password1"])   # hashed by PepperedArgon2PasswordHasher
         user.save()
         PasswordHistory.record(user, settings.PASSWORD_HISTORY_COUNT)
         return user
+
+
+def create_verified_user(pending):
+    """
+    Create the account from a pending registration whose email code was just
+    verified. The password arrives already hashed (Argon2id, peppered).
+    Raises IntegrityError if the username/email was taken meanwhile - the
+    database constraints are the final guard against that race.
+    """
+    user = User(username=pending["username"], email=pending["email"])
+    user.password = pending["password_hash"]
+    user.save()
+    PasswordHistory.record(user, settings.PASSWORD_HISTORY_COUNT)
+    return user
+
+
+class EmailCodeForm(forms.Form):
+    code = forms.CharField(
+        label="Verification code", max_length=12,
+        widget=forms.TextInput(attrs={"autocomplete": "one-time-code", "inputmode": "numeric", "autofocus": True,
+                                      "pattern": "[0-9 \\-]*", "placeholder": "123456", "spellcheck": "false",
+                                      "class": "otp-input"}))
+
+    def clean_code(self):
+        code = "".join(ch for ch in self.cleaned_data["code"] if ch.isdigit())
+        if len(code) != settings.EMAIL_OTP_LENGTH:
+            raise forms.ValidationError(f"Enter the {settings.EMAIL_OTP_LENGTH}-digit code from the email.")
+        return code
 
 
 class LoginForm(BotProtectionMixin):

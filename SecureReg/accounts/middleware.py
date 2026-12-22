@@ -64,7 +64,10 @@ class SessionIdleTimeoutMiddleware:
                 log_event(request, "session_timeout", username=username)
                 messages.info(request, "You were logged out after a period of inactivity.")
                 return redirect(settings.LOGIN_URL)
-            request.session["last_activity"] = now
+            # Background "live" polling from an open admin page is NOT user
+            # activity: otherwise an unattended screen would never time out.
+            if request.headers.get("X-Live-Poll") != "1":
+                request.session["last_activity"] = now
         return self.get_response(request)
 
 

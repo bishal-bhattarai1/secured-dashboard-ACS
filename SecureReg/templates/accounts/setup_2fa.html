@@ -2,12 +2,15 @@
 {% block title %}Two-factor authentication{% endblock %}
 {% block container_class %}narrow{% endblock %}
 {% block content %}
-<section class="card">
+<div class="page-head">
   <h1>Two-factor authentication</h1>
+  {% if enabled %}<p class="lede"><span class="badge badge-ok">On</span> Signing in needs your password and a code from your phone.</p>
+  {% else %}<p class="lede">Add a second step to sign-in: a 6-digit code from an app on your phone that changes every 30 seconds.</p>{% endif %}
+</div>
+<section class="panel">
   {% if enabled %}
-    <p><span class="badge badge-ok">Enabled</span> Your account requires a code from your authenticator app at sign-in.</p>
-    <h2>Turn off 2FA</h2>
-    <p class="muted small">For your protection, confirm with your password and a current code.</p>
+    <h2>Turn off two-factor</h2>
+    <p class="muted small">To make sure it's you, enter your password and a current code.</p>
     <form method="post" action="{% url 'accounts:disable_2fa' %}" novalidate>
       {% csrf_token %}
       {% include "accounts/_field.html" with field=disable_form.password %}
@@ -16,11 +19,12 @@
     </form>
   {% else %}
     <ol class="steps">
-      <li>Install an authenticator app (Google Authenticator, Microsoft Authenticator, Authy…).</li>
-      <li>Scan this QR code with the app:</li>
+      <li>Install an authenticator app, such as Google Authenticator, Microsoft Authenticator or Authy.</li>
+      <li>Scan this QR code with the app.</li>
+      <li>Type the 6-digit code the app shows.</li>
     </ol>
     <div class="qr"><img src="{{ qr }}" alt="QR code for your authenticator app" width="230" height="230"></div>
-    <p class="muted small center">Can't scan it? Enter this key manually:<br><code class="secret">{{ secret }}</code></p>
+    <p class="muted small">Can't scan it? Enter this key in the app instead:<br><code class="secret">{{ secret }}</code></p>
     <form method="post" novalidate>
       {% csrf_token %}
       {% include "accounts/_field.html" with field=form.code %}

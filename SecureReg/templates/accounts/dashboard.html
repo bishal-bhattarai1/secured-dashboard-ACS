@@ -1,38 +1,49 @@
 {% extends "base.html" %}
-{% block title %}Dashboard{% endblock %}
+{% load security_tags %}
+{% block title %}My account{% endblock %}
 {% block content %}
-<h1>Welcome, {{ user.username }}</h1>
-<div class="grid grid-3">
-  <div class="card stat">
-    <span class="stat-label">Two-factor authentication</span>
-    {% if user.totp_enabled %}<span class="badge badge-ok">Enabled</span>
-    {% else %}<span class="badge badge-warn">Off</span>
-      <a class="btn btn-small" href="{% url 'accounts:setup_2fa' %}">Turn on 2FA</a>{% endif %}
-  </div>
-  <div class="card stat">
-    <span class="stat-label">Password last changed</span>
-    <strong>{{ user.password_changed_at|date:"j M Y, H:i" }}</strong>
-    <a href="{% url 'accounts:change_password' %}">Change password</a>
-  </div>
-  <div class="card stat">
-    <span class="stat-label">Email</span>
-    <strong>{{ user.email }}</strong>
-    <span class="muted small">Member since {{ user.date_joined|date:"j M Y" }}</span>
-  </div>
+<div class="page-head">
+  <h1>Hello, {{ user.username }}</h1>
+  <p class="lede">{% if user.totp_enabled %}Your account has every protection switched on.{% else %}One protection is still off. Turning on two-factor authentication stops anyone who learns your password.{% endif %}</p>
 </div>
 
-<section class="card">
-  <h2>Recent account activity</h2>
-  <p class="muted small">If you see activity you do not recognise, change your password and turn on 2FA.</p>
-  <div class="table-wrap">
-    <table>
-      <thead><tr><th>Time</th><th>Event</th><th>IP address</th></tr></thead>
-      <tbody>
+<div class="grid grid-2-1">
+  <section class="panel" aria-labelledby="prot-h">
+    <h2 id="prot-h">Protection</h2>
+    <ul class="protections">
+      <li>
+        <span class="shield shield-on" aria-hidden="true">&#10003;</span>
+        <span><strong>Password</strong>
+          <span class="muted">Changed {{ user.password_changed_at|timesince }} ago.{% if password_expires_at %} Expires in {{ password_expires_at|timeuntil }}.{% endif %}</span></span>
+        <a class="btn btn-secondary btn-small" href="{% url 'accounts:change_password' %}">Change password</a>
+      </li>
+      <li>
+        {% if user.totp_enabled %}<span class="shield shield-on" aria-hidden="true">&#10003;</span>{% else %}<span class="shield shield-off" aria-hidden="true">!</span>{% endif %}
+        <span><strong>Two-factor authentication</strong>
+          <span class="muted">{% if user.totp_enabled %}On. {{ backup_codes_left }} backup code{{ backup_codes_left|pluralize }} left.{% else %}Off. Anyone with your password can sign in.{% endif %}</span></span>
+        {% if user.totp_enabled %}<a class="btn btn-secondary btn-small" href="{% url 'accounts:setup_2fa' %}">Manage</a>
+        {% else %}<a class="btn btn-small" href="{% url 'accounts:setup_2fa' %}">Turn on</a>{% endif %}
+      </li>
+      <li>
+        {% if user.email %}<span class="shield shield-on" aria-hidden="true">&#10003;</span>{% else %}<span class="shield shield-off" aria-hidden="true">!</span>{% endif %}
+        <span><strong>Email address</strong>
+          <span class="muted">{% if user.email %}{{ user.email }}, encrypted in our database.{% else %}None saved.{% endif %}</span></span>
+        <span></span>
+      </li>
+    </ul>
+  </section>
+
+  <section class="panel" aria-labelledby="act-h">
+    <h2 id="act-h">Recent activity</h2>
+    <p class="muted small">Something you don't recognise? Change your password and turn on two-factor.</p>
+    <ol class="timeline">
       {% for e in activity %}
-        <tr><td>{{ e.timestamp|date:"j M Y H:i:s" }}</td><td><code>{{ e.event_type }}</code></td><td>{{ e.ip_address|default:"-" }}</td></tr>
-      {% empty %}<tr><td colspan="3" class="muted">No activity yet.</td></tr>{% endfor %}
-      </tbody>
-    </table>
-  </div>
-</section>
+        <li class="sev-{{ e.severity }}">
+          <span class="when">{{ e.timestamp|date:"j M, H:i" }}{% if e.ip_address %} from <code>{{ e.ip_address }}</code>{% endif %}</span><br>
+          {{ e.event_type|event_label }}
+        </li>
+      {% empty %}<li>No activity yet.</li>{% endfor %}
+    </ol>
+  </section>
+</div>
 {% endblock %}

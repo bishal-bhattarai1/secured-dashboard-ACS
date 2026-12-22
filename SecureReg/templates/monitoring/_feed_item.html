@@ -1,0 +1,5 @@
+{% load security_tags %}<li class="sev-{{ e.severity }}">
+  <span class="feed-time">{{ e.timestamp|date:"H:i:s" }}</span>
+  <span class="feed-what">{{ e.event_type|event_label }}</span>
+  <span class="feed-meta">{% if e.username %}<span>user <code>{{ e.username }}</code></span>{% endif %}{% if e.ip_address %}<span>IP <code>{{ e.ip_address }}</code></span>{% endif %}{% if e.path %}<span>{{ e.path }}</span>{% endif %}{% if e.details.admin_test == "yes" %}<span>admin test, not blocked</span>{% endif %}</span>
+</li>

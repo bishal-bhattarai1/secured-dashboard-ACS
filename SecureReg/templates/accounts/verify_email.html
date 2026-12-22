@@ -1,0 +1,48 @@
+{% extends "layouts/auth.html" %}
+{% load static checkpoint_tags %}
+{% block title %}Verify your email{% endblock %}
+{% block rail_title %}Four checks before your account exists{% endblock %}
+{% block rail_intro %}Three passed. Confirm your email and your account is created.{% endblock %}
+{% block rail %}{% checkpoints "register" current="email" %}{% endblock %}
+{% block auth_top %}<span>Already registered?</span> <a href="{% url 'accounts:login' %}">Sign in</a>{% endblock %}
+{% block content %}
+<h1>Check your inbox</h1>
+{% if send_failed %}
+  <div class="alert alert-error">We could not send the email to <strong>{{ masked_email }}</strong>.
+    Press "Send a new code" to try again.</div>
+{% else %}
+  <p class="lede">We sent a 6-digit code to <strong>{{ masked_email }}</strong>. It expires in {{ minutes }} minutes.
+    Not there? Check your spam or promotions folder.</p>
+{% endif %}
+{% if console_email %}
+  <div class="alert alert-info">Development mode: no email server is set up, so the email was printed in the
+    terminal where <code>runserver</code> is running.</div>
+{% endif %}
+
+<form method="post" novalidate>
+  {% csrf_token %}
+  {% include "accounts/_field.html" with field=form.code %}
+  <p class="muted small">{{ attempts_left }} attempt{{ attempts_left|pluralize }} left.</p>
+  <button type="submit" class="btn btn-block">Verify and create account</button>
+</form>
+
+<div class="otp-actions">
+  {% if resends_left > 0 %}
+    <form method="post" action="{% url 'accounts:resend_email_code' %}">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-secondary btn-small" id="resend-code"
+              data-wait="{{ resend_wait }}">Send a new code</button>
+      <span class="muted small" id="resend-note" aria-live="polite">{% if resend_wait %}You can ask for a new code in {{ resend_wait }} s.{% endif %}</span>
+    </form>
+  {% else %}
+    <p class="muted small">No more new codes can be sent for this sign-up.</p>
+  {% endif %}
+  <form method="post" action="{% url 'accounts:cancel_registration' %}">
+    {% csrf_token %}
+    <button type="submit" class="btn-link">Wrong email? Start again</button>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'js/otp.js' %}"></script>
+{% endblock %}

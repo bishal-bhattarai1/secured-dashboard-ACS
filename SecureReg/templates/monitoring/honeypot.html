@@ -1,0 +1,82 @@
+{% extends "layouts/admin.html" %}
+{% load static %}
+{% block title %}Honeypot{% endblock %}
+{% block content %}
+<div class="admin-head">
+  <div><h1>Honeypot</h1><p class="muted">Traps that only bots and attackers fall into. Real users never see them, so every hit is suspicious.</p></div>
+  {% include "monitoring/_live.html" with scope="honeypot" %}
+</div>
+
+<div class="scoreboard">
+  <div class="score"><span class="score-num warn" data-stat="hp_hits">{{ stats.hp_hits }}</span><span class="score-label">Hits, last 24 hours</span></div>
+  <div class="score"><span class="score-num danger" data-stat="hp_logins">{{ stats.hp_logins }}</span><span class="score-label">Decoy login attempts</span></div>
+  <div class="score"><span class="score-num danger" data-stat="hp_form">{{ stats.hp_form }}</span><span class="score-label">Hidden field filled</span></div>
+  <div class="score"><span class="score-num danger" data-stat="blocked_ips">{{ stats.blocked_ips }}</span><span class="score-label">IPs blocked now</span></div>
+  <div class="score"><span class="score-num" data-stat="hp_total">{{ stats.hp_total }}</span><span class="score-label">Hits, all time</span></div>
+</div>
+
+<div class="grid grid-2-1">
+  <section class="panel" aria-labelledby="hp-feed-h"><h2 id="hp-feed-h">Live trap activity</h2>
+    <ol class="feed" id="feed" aria-live="polite" aria-relevant="additions">
+      {% for e in recent %}{% include "monitoring/_feed_item.html" %}{% empty %}<li class="feed-empty">Nothing has fallen into the traps yet. Open a decoy page in a private window to test one.</li>{% endfor %}
+    </ol>
+  </section>
+
+  <section class="panel">
+    <h2>Settings</h2>
+    {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+    <form method="post" novalidate>
+      {% csrf_token %}
+      <label class="switch"><input type="checkbox" name="form_trap_enabled"{% if form.form_trap_enabled.value %} checked{% endif %}>
+        <span><strong>{{ form.form_trap_enabled.label }}</strong><small class="help">A field hidden from people on the sign-up and sign-in forms. Bots fill it in.</small></span></label>
+      <label class="switch"><input type="checkbox" name="fake_admin_enabled"{% if form.fake_admin_enabled.value %} checked{% endif %}>
+        <span><strong>{{ form.fake_admin_enabled.label }}</strong><small class="help">Decoy login pages at the paths below. The real admin is elsewhere.</small></span></label>
+      <label class="switch"><input type="checkbox" name="auto_block_enabled"{% if form.auto_block_enabled.value %} checked{% endif %}>
+        <span><strong>{{ form.auto_block_enabled.label }}</strong><small class="help">A decoy login attempt or a filled hidden field blocks the IP at once.</small></span></label>
+      {% include "accounts/_field.html" with field=form.block_minutes %}
+      {% include "accounts/_field.html" with field=form.visit_block_threshold %}
+      {% include "accounts/_field.html" with field=form.trap_paths %}
+      <button type="submit" class="btn btn-block">Save settings</button>
+      {% if config.updated_by %}<p class="muted small">Last changed by {{ config.updated_by }}, {{ config.updated_at|timesince }} ago.</p>{% endif %}
+    </form>
+  </section>
+</div>
+
+<div class="grid grid-2">
+  <section class="panel">
+    <h2>Decoy pages</h2>
+    {% if config.fake_admin_enabled %}
+      <ul class="trap-list">{% for u in trap_urls %}<li><a href="{{ u }}" target="_blank" rel="noopener">{{ u }}</a></li>{% endfor %}</ul>
+      <p class="muted small">While you're signed in as an admin, opening these is logged as a test and never blocks you.</p>
+    {% else %}
+      <p class="muted">Fake admin pages are switched off.</p>
+    {% endif %}
+    <h2>Usernames tried on decoys</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Username</th><th>Attempts</th></tr></thead>
+      <tbody>{% for r in top_usernames %}<tr><td><code>{{ r.username }}</code></td><td>{{ r.n }}</td></tr>
+      {% empty %}<tr><td colspan="2" class="muted">None yet.</td></tr>{% endfor %}</tbody>
+    </table></div>
+    <p class="muted small">Passwords typed into decoys are never recorded.</p>
+  </section>
+  <section class="panel">
+    <h2>IPs blocked by the honeypot</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>IP</th><th>Reason</th><th>Until</th><th><span class="sr-only">Action</span></th></tr></thead>
+      <tbody>{% for b in blocked %}
+        <tr><td><code>{{ b.ip_address }}</code></td><td>{{ b.reason }}</td><td>{{ b.blocked_until|date:"j M, H:i" }}</td>
+          <td><form method="post" action="{% url 'monitoring:unblock_ip' b.pk %}">{% csrf_token %}
+            <input type="hidden" name="next" value="honeypot">
+            <button class="btn btn-secondary btn-small" type="submit">Unblock</button></form></td></tr>
+      {% empty %}<tr><td colspan="4" class="muted">No active blocks.</td></tr>{% endfor %}</tbody>
+    </table></div>
+    <h2>Most trapped IPs</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>IP</th><th>Hits</th></tr></thead>
+      <tbody>{% for r in top_ips %}<tr><td><a href="{% url 'monitoring:events' %}?q={{ r.ip_address|urlencode }}"><code>{{ r.ip_address }}</code></a></td><td>{{ r.n }}</td></tr>
+      {% empty %}<tr><td colspan="2" class="muted">None yet.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{% static 'js/live.js' %}"></script>{% endblock %}

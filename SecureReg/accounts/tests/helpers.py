@@ -1,5 +1,6 @@
 """Shared helpers: produce valid anti-bot fields without weakening production code."""
 import json
+import re
 import time
 from unittest import mock
 
@@ -44,3 +45,9 @@ def bot_fields(client, kind="text", solve=True, answer=KNOWN_ANSWER):
     if kind == "slider":
         fields["captcha_telemetry"] = HUMAN_DRAG
     return fields
+
+
+def emailed_code(index=-1):
+    """The 6-digit code from the newest (or `index`-th) email in Django's test outbox."""
+    from django.core import mail
+    return re.search(r"\b(\d{6})\b", mail.outbox[index].body).group(1)

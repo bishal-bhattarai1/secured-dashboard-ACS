@@ -1,45 +1,82 @@
 /*
- * dashboard.js - draws the security monitor charts with Chart.js.
- * Chart.js is served from static/js (no CDN): a compromised or hijacked CDN
- * could otherwise inject code into an admin-only page.
+ * dashboard.js - security monitor charts (Chart.js, served from static/js:
+ * no CDN, so a hijacked CDN cannot inject code into an admin-only page).
+ * Redraws when live.js reports new events (at most every 15 s).
  */
 (function () {
   "use strict";
   var canvas = document.getElementById("activity-chart");
+  var typesCanvas = document.getElementById("types-chart");
   if (!canvas || typeof Chart === "undefined") return;
 
-  var muted = getComputedStyle(document.documentElement).getPropertyValue("--muted").trim() || "#667085";
-  Chart.defaults.color = muted;
-  Chart.defaults.font.family = "system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+  var css = getComputedStyle(document.documentElement);
+  function v(name, fallback) { return css.getPropertyValue(name).trim() || fallback; }
+  var C = {
+    muted: v("--muted", "#5b6b82"), line: v("--line", "#d3dce7"), cobalt: v("--cobalt", "#2747d8"),
+    verified: v("--verified", "#0e8a6a"), flare: v("--flare", "#e0412f"), amber: v("--amber", "#c98a0b")
+  };
+  Chart.defaults.color = C.muted;
+  Chart.defaults.borderColor = C.line;
+  Chart.defaults.font.family = '"Plex Sans", system-ui, sans-serif';
+  Chart.defaults.font.size = 12;
+  Chart.defaults.plugins.legend.labels.boxWidth = 12;
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) Chart.defaults.animation = false;
 
-  fetch(canvas.dataset.url, { credentials: "same-origin" })
-    .then(function (r) { return r.json(); })
-    .then(function (d) {
-      new Chart(canvas, {
+  function alpha(hex, a) {
+    var n = parseInt(hex.replace("#", ""), 16);
+    return "rgba(" + (n >> 16 & 255) + "," + (n >> 8 & 255) + "," + (n & 255) + "," + a + ")";
+  }
+
+  var activity = null, types = null, last = 0;
+
+  function draw(d) {
+    if (!activity) {
+      activity = new Chart(canvas, {
         type: "line",
-        data: {
-          labels: d.labels,
-          datasets: [
-            { label: "Successful logins", data: d.login_success, borderColor: "#2b8a3e", backgroundColor: "rgba(43,138,62,.12)", fill: true, tension: .3 },
-            { label: "Failed logins", data: d.login_failed, borderColor: "#c92a2a", backgroundColor: "rgba(201,42,42,.10)", fill: true, tension: .3 },
-            { label: "Registrations", data: d.registrations, borderColor: "#3b5bdb", backgroundColor: "rgba(59,91,219,.08)", fill: false, tension: .3 }
-          ]
-        },
+        data: { labels: d.labels, datasets: [
+          { label: "Successful sign-ins", data: d.login_success, borderColor: C.verified, backgroundColor: alpha(C.verified, .12), fill: true, tension: .35, cubicInterpolationMode: "monotone", pointRadius: 0, borderWidth: 2 },
+          { label: "Failed sign-ins", data: d.login_failed, borderColor: C.flare, backgroundColor: alpha(C.flare, .10), fill: true, tension: .35, cubicInterpolationMode: "monotone", pointRadius: 0, borderWidth: 2 },
+          { label: "New accounts", data: d.registrations, borderColor: C.cobalt, fill: false, tension: .35, cubicInterpolationMode: "monotone", pointRadius: 0, borderWidth: 2, borderDash: [5, 4] }
+        ] },
         options: {
           responsive: true, maintainAspectRatio: false,
           interaction: { mode: "index", intersect: false },
-          scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+          plugins: { legend: { position: "bottom", align: "start" } },
+          scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 8 } },
+                    y: { beginAtZero: true, ticks: { precision: 0 } } }
         }
       });
-
-      new Chart(document.getElementById("types-chart"), {
-        type: "doughnut",
-        data: {
-          labels: d.by_type.labels,
-          datasets: [{ data: d.by_type.counts,
-            backgroundColor: ["#3b5bdb", "#c92a2a", "#2b8a3e", "#e67700", "#7048e8", "#1098ad", "#d6336c", "#868e96"] }]
-        },
-        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom" } } }
+      types = new Chart(typesCanvas, {
+        type: "bar",
+        data: { labels: d.by_type.labels, datasets: [{ data: d.by_type.counts, backgroundColor: alpha(C.cobalt, .8), borderRadius: 4, barThickness: 14 }] },
+        options: {
+          indexAxis: "y", responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: { x: { beginAtZero: true, ticks: { precision: 0 } }, y: { grid: { display: false } } }
+        }
       });
-    });
+    } else {
+      activity.data.labels = d.labels;
+      activity.data.datasets[0].data = d.login_success;
+      activity.data.datasets[1].data = d.login_failed;
+      activity.data.datasets[2].data = d.registrations;
+      activity.update();
+      types.data.labels = d.by_type.labels;
+      types.data.datasets[0].data = d.by_type.counts;
+      types.update();
+    }
+  }
+
+  function load() {
+    last = Date.now();
+    fetch(canvas.dataset.url, { credentials: "same-origin", headers: { "X-Live-Poll": "1" } })
+      .then(function (r) { return r.json(); })
+      .then(draw)
+      .catch(function () { /* the live pill already reports connection problems */ });
+  }
+
+  document.addEventListener("live:events", function () {
+    if (Date.now() - last > 15000) load();
+  });
+  load();
 })();

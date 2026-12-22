@@ -1,0 +1,24 @@
+{% load static %}<!DOCTYPE html>
+{# HONEYPOT decoy (monitoring/honeypot.py). Looks like a plain admin login; logs and blocks anyone who uses it. #}
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Log in | Site administration</title>
+  <link rel="stylesheet" href="{% static 'css/trap.css' %}">
+</head>
+<body>
+  <div class="box">
+    <div class="head">Site administration</div>
+    <form method="post" class="body">
+      {% csrf_token %}
+      {% if error %}<p class="err">Please enter the correct username and password for a staff account. Note that both fields may be case-sensitive.</p>{% endif %}
+      <label for="u">Username:</label>
+      <input id="u" type="text" name="username" autocomplete="off" autofocus>
+      <label for="p">Password:</label>
+      <input id="p" type="password" name="password" autocomplete="off">
+      <button type="submit">Log in</button>
+    </form>
+  </div>
+</body>
+</html>

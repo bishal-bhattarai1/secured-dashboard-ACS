@@ -1,0 +1,13 @@
+{# Checkpoint rail. `steps` = list of (key, name, note, state). Lit up live by static/js/rail.js. #}
+<ol class="checkpoints" id="checkpoints">
+  {% for key, name, note, state in steps %}
+  <li class="checkpoint" data-step="{{ key }}" data-state="{{ state }}"{% if state == "current" %} aria-current="step"{% endif %}>
+    <span class="gate" aria-hidden="true"></span>
+    <span>
+      <span class="checkpoint-name">{{ name }}</span>
+      <span class="checkpoint-note">{{ note }}</span>
+      <span class="checkpoint-status" data-status>{% if state == "done" %}Passed{% elif state == "skip" %}Not needed{% endif %}</span>
+    </span>
+  </li>
+  {% endfor %}
+</ol>

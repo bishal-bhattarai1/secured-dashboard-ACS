@@ -11,6 +11,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model, login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
+from django.db import IntegrityError, transaction
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -21,8 +22,9 @@ from monitoring.audit import log_event
 from monitoring.models import SecurityEvent
 from monitoring.utils import get_client_ip
 
-from . import crypto, totp
-from .forms import Disable2FAForm, LoginForm, RegistrationForm, SecurePasswordChangeForm, TOTPCodeForm
+from . import crypto, email_otp, totp
+from .forms import (Disable2FAForm, EmailCodeForm, LoginForm, RegistrationForm, SecurePasswordChangeForm,
+                    TOTPCodeForm, create_verified_user)
 from .models import BackupCode, PasswordHistory
 from .password_strength import estimate_strength, load_wordlist
 from .ratelimit import rate_limit
@@ -74,16 +76,110 @@ def register(request):
     if request.method == "POST":
         form = RegistrationForm(request.POST, request=request, captcha_kind=kind)
         if form.is_valid():
-            user = form.save()
-            log_event(request, "registration_success", username=user.username)
-            messages.success(request, "Account created. Please sign in.")
-            return redirect("accounts:login")
+            # No account yet: it is created only after the emailed code is
+            # entered (accounts/email_otp.py), proving the address is theirs.
+            data = form.cleaned_data
+            code = email_otp.start(request.session, data["username"], data["email"], data["password1"])
+            sent = email_otp.send_code_email(data["email"], data["username"], code)
+            log_event(request, "registration_otp_sent" if sent else "registration_otp_send_failed",
+                      username=data["username"], severity="info" if sent else "warning")
+            if not sent:
+                email_otp.mark_send_failed(request.session)
+            return redirect("accounts:verify_email")
         # Log the failure with field NAMES only - never the submitted values.
         log_event(request, "registration_failed", username=request.POST.get("username", ""),
                   fields=",".join(sorted(form.errors.keys())))
     else:
         form = RegistrationForm(request=request, captcha_kind=kind)
     return render(request, "accounts/register.html", {"form": form, "captcha_kind": kind})
+
+
+OTP_ERRORS = {
+    "wrong": "That code is not correct.",
+    "code_expired": "That code has expired. Press \"Send a new code\".",
+}
+
+
+@require_http_methods(["GET", "POST"])
+@rate_limit("verify_email", methods=("POST",))
+def verify_email(request):
+    """Step 2 of sign-up: enter the 6-digit code that was emailed."""
+    if request.user.is_authenticated:
+        return redirect("accounts:dashboard")
+    pending = email_otp.load(request.session)
+    if pending is None:
+        messages.error(request, "Your sign-up has expired or was not started. Please fill in the form again.")
+        return redirect("accounts:register")
+
+    form = EmailCodeForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        verified, reason = email_otp.verify(request.session, form.cleaned_data["code"])
+        if verified:
+            try:
+                with transaction.atomic():
+                    user = create_verified_user(verified)
+            except IntegrityError:
+                # Someone else took the username/email while this code was pending.
+                log_event(request, "registration_failed", username=verified["username"], fields="race")
+                messages.error(request, "That username or email was registered by someone else meanwhile. "
+                                        "Please choose another.")
+                return redirect("accounts:register")
+            log_event(request, "email_verified", username=user.username)
+            log_event(request, "registration_success", username=user.username)
+            messages.success(request, "Email verified and account created. Please sign in.")
+            return redirect("accounts:login")
+
+        log_event(request, "email_otp_failed", username=pending["username"], severity="warning", reason=reason)
+        if reason in ("too_many_attempts", "expired"):
+            messages.error(request, "Too many incorrect codes. For your security the sign-up was cancelled - "
+                                    "please start again.")
+            return redirect("accounts:register")
+        form.add_error("code", OTP_ERRORS[reason])
+        pending = email_otp.load(request.session)
+
+    return render(request, "accounts/verify_email.html", {
+        "form": form,
+        "masked_email": email_otp.mask_email(pending["email"]),
+        "send_failed": pending.get("send_failed", False),
+        "attempts_left": settings.EMAIL_OTP_MAX_ATTEMPTS - pending["attempts"],
+        "resend_wait": email_otp.resend_wait(pending),
+        "resends_left": settings.EMAIL_OTP_MAX_RESENDS - pending["resends"],
+        "minutes": settings.EMAIL_OTP_TTL_SECONDS // 60,
+        "console_email": settings.EMAIL_BACKEND.endswith("console.EmailBackend"),
+    })
+
+
+@require_POST
+@rate_limit("resend_otp")
+def resend_email_code(request):
+    pending = email_otp.load(request.session)
+    if pending is None:
+        messages.error(request, "Your sign-up has expired. Please fill in the form again.")
+        return redirect("accounts:register")
+    code, reason = email_otp.resend(request.session)
+    if code is None:
+        if reason == "too_many":
+            messages.error(request, "You have asked for the maximum number of new codes. Use the last one, "
+                                    "or start the sign-up again.")
+        else:
+            messages.warning(request, f"Please wait {email_otp.resend_wait(pending)} seconds before asking for "
+                                      "a new code.")
+        return redirect("accounts:verify_email")
+    sent = email_otp.send_code_email(pending["email"], pending["username"], code)
+    log_event(request, "registration_otp_resent" if sent else "registration_otp_send_failed",
+              username=pending["username"], severity="info" if sent else "warning")
+    if sent:
+        messages.success(request, "A new code has been sent. The old code no longer works.")
+    else:
+        email_otp.mark_send_failed(request.session)
+    return redirect("accounts:verify_email")
+
+
+@require_POST
+def cancel_registration(request):
+    email_otp.clear(request.session)
+    messages.info(request, "Sign-up cancelled.")
+    return redirect("accounts:register")
 
 
 # ------------------------------------------------------------------ login
@@ -187,8 +283,11 @@ def logout_view(request):
 @login_required
 def dashboard(request):
     # Showing recent account activity lets users notice logins they did not make.
-    activity = SecurityEvent.objects.filter(username__iexact=request.user.username)[:10]
-    return render(request, "accounts/dashboard.html", {"activity": activity})
+    activity = SecurityEvent.objects.filter(username__iexact=request.user.username)[:12]
+    return render(request, "accounts/dashboard.html", {
+        "activity": activity,
+        "backup_codes_left": request.user.backup_codes.filter(used_at__isnull=True).count(),
+    })
 
 
 @login_required

@@ -113,6 +113,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",              # built-in CSRF protection on every POST
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
+    "monitoring.honeypot.HoneypotMiddleware",                 # decoy admin login pages (admin-configurable)
     "accounts.middleware.SessionIdleTimeoutMiddleware",       # log out idle sessions
     "accounts.middleware.PasswordExpiryMiddleware",           # expired password -> forced change page
     "django.middleware.clickjacking.XFrameOptionsMiddleware", # X-Frame-Options: DENY
@@ -255,6 +256,8 @@ RATE_LIMITS = {
     "login": (10, 60),
     "register": (5, 60),
     "verify_2fa": (5, 60),
+    "verify_email": (10, 60),
+    "resend_otp": (3, 60),
     "change_password": (5, 60),
     "captcha": (30, 60),
     "strength_api": (60, 60),
@@ -293,6 +296,35 @@ CAPTCHA_SLIDER_MIN_MOVES = 5          # pointer-move events during the drag
 CAPTCHA_FONT = BASE_DIR / "static" / "fonts" / "DejaVuSans-Bold.ttf"
 CAPTCHA_LOGIN_AFTER_FAILURES = 3      # login shows a CAPTCHA after 3 failed logins from the same IP
 FORM_MIN_FILL_SECONDS = 3             # bots submit forms faster than any human
+
+
+# --------------------------------------------------------------------------
+# Email verification at sign-up (accounts/email_otp.py)
+# --------------------------------------------------------------------------
+EMAIL_OTP_LENGTH = 6
+EMAIL_OTP_TTL_SECONDS = 10 * 60             # a code works for 10 minutes
+EMAIL_OTP_MAX_ATTEMPTS = 5                  # wrong codes before the sign-up is discarded
+EMAIL_OTP_RESEND_COOLDOWN_SECONDS = 60      # wait between "Send a new code"
+EMAIL_OTP_MAX_RESENDS = 3                   # stops the form being used to spam a mailbox
+PENDING_REGISTRATION_TTL_SECONDS = 30 * 60  # unverified sign-ups are forgotten after 30 min
+
+# Outgoing email. With EMAIL_HOST_USER + EMAIL_HOST_PASSWORD in .env, mail is
+# sent through Gmail's SMTP server (STARTTLS on port 587). The password must
+# be a Gmail APP PASSWORD (Google account -> Security -> 2-Step Verification
+# -> App passwords), never the normal Gmail password.
+# Without them, emails are printed in the runserver terminal instead.
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "").strip()
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "").replace(" ", "")
+if EMAIL_HOST_USER and EMAIL_HOST_PASSWORD:
+    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+    EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")
+    EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+    EMAIL_USE_TLS = True          # SECURITY: encrypt the connection to the mail server
+    EMAIL_TIMEOUT = 15            # never hang a request on a slow mail server
+    DEFAULT_FROM_EMAIL = f"SecureReg <{EMAIL_HOST_USER}>"
+else:
+    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+    DEFAULT_FROM_EMAIL = "SecureReg <no-reply@securereg.local>"
 
 
 # --------------------------------------------------------------------------

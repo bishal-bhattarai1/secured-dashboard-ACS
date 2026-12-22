@@ -1,0 +1,57 @@
+{% extends "layouts/admin.html" %}
+{% load static %}
+{% block title %}Users{% endblock %}
+{% block content %}
+<div class="admin-head">
+  <div><h1>Users</h1><p class="muted">Every account. Passwords and 2FA secrets are never shown.</p></div>
+</div>
+
+<div class="scoreboard">
+  <div class="score"><span class="score-num">{{ totals.total }}</span><span class="score-label">Accounts</span></div>
+  <div class="score"><span class="score-num">{{ totals.admins }}</span><span class="score-label">Admins</span></div>
+  <div class="score"><span class="score-num">{{ totals.with_2fa }}</span><span class="score-label">With two-factor</span></div>
+  <div class="score"><span class="score-num warn">{{ totals.locked }}</span><span class="score-label">Locked now</span></div>
+  <div class="score"><span class="score-num danger">{{ totals.inactive }}</span><span class="score-label">Deactivated</span></div>
+</div>
+
+<section class="panel">
+  <form method="get" class="filter-bar" role="search">
+    <input type="text" name="q" value="{{ q }}" placeholder="Search by username, or a full email address" aria-label="Search users">
+    <select name="role" aria-label="Role">
+      <option value="">All roles</option>
+      <option value="admin"{% if role == "admin" %} selected{% endif %}>Admins</option>
+      <option value="user"{% if role == "user" %} selected{% endif %}>Users</option>
+    </select>
+    <select name="status" aria-label="Status">
+      <option value="">Any status</option>
+      <option value="active"{% if status == "active" %} selected{% endif %}>Active</option>
+      <option value="inactive"{% if status == "inactive" %} selected{% endif %}>Deactivated</option>
+      <option value="locked"{% if status == "locked" %} selected{% endif %}>Locked</option>
+      <option value="2fa"{% if status == "2fa" %} selected{% endif %}>Two-factor on</option>
+      <option value="no2fa"{% if status == "no2fa" %} selected{% endif %}>Two-factor off</option>
+    </select>
+    <button class="btn btn-small" type="submit">Filter</button>
+    {% if q or role or status %}<a class="small" href="{% url 'monitoring:users' %}">Clear filters</a>{% endif %}
+  </form>
+  <div class="table-wrap"><table>
+    <thead><tr><th>User</th><th>Role</th><th>Status</th><th>Two-factor</th><th>Failed sign-ins</th>
+      <th>Last sign-in</th><th>Last IP</th><th>Joined</th></tr></thead>
+    <tbody>{% for u in page %}
+      <tr>
+        <td><div class="user-cell"><span class="avatar{% if u.is_admin %} avatar-admin{% endif %}" aria-hidden="true">{{ u.username|slice:":1" }}</span>
+          <div><a href="{% url 'monitoring:user_detail' u.pk %}"><strong>{{ u.username }}</strong></a>{% if u.pk == user.pk %} <span class="muted small">(you)</span>{% endif %}<br>
+          <span class="muted small">{{ u.email|default:"no email" }}</span></div></div></td>
+        <td>{% if u.is_superuser %}<span class="badge badge-critical">superuser</span>{% elif u.role == "admin" %}<span class="badge badge-critical">admin</span>{% else %}<span class="badge badge-neutral">user</span>{% endif %}</td>
+        <td>{% if not u.is_active %}<span class="badge badge-critical">deactivated</span>{% elif u.locked_until and u.locked_until > now %}<span class="badge badge-warn">locked</span>{% else %}<span class="badge badge-ok">active</span>{% endif %}</td>
+        <td>{% if u.totp_enabled %}On{% else %}<span class="muted">Off</span>{% endif %}</td>
+        <td>{{ u.failed_login_count }}</td>
+        <td>{{ u.last_login|date:"j M Y, H:i"|default:"Never" }}</td>
+        <td>{% if u.last_login_ip %}<code>{{ u.last_login_ip }}</code>{% else %}<span class="muted">-</span>{% endif %}</td>
+        <td>{{ u.date_joined|date:"j M Y" }}</td>
+      </tr>
+    {% empty %}<tr><td colspan="8" class="muted">No users match these filters.</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% include "monitoring/_pager.html" %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{% static 'js/live.js' %}"></script>{% endblock %}

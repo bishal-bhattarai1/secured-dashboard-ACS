@@ -2,10 +2,11 @@
 {# Standalone page: rendered by middleware before sessions/auth exist for this request. #}
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Access blocked · SecureReg</title><link rel="stylesheet" href="{% static 'css/style.css' %}"></head>
-<body><main class="container narrow"><section class="card center">
-  <h1 class="error-code">403</h1>
-  <p>Access from your network has been temporarily blocked because of suspicious activity.</p>
-  <p class="muted small">If you think this is a mistake, wait a while and try again, or contact the administrator.</p>
-</section></main></body>
+<title>Access blocked | SecureReg</title><link rel="stylesheet" href="{% static 'css/style.css' %}"></head>
+<body><main class="container"><div class="error-page">
+  <p class="error-code">403</p>
+  <h1>Your network is blocked for now</h1>
+  <p class="lede">We saw activity from your IP address that looked like an attack, so it is blocked for a while.</p>
+  <p class="muted">The block lifts by itself. If you think it's a mistake, contact the site administrator.</p>
+</div></main></body>
 </html>

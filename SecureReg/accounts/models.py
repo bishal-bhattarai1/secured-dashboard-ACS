@@ -127,6 +127,11 @@ class User(AbstractUser):
     def is_admin(self):
         return self.is_active and (self.role == self.Role.ADMIN or self.is_superuser)
 
+    def can(self, perm):
+        """RBAC check, e.g. user.can("users.manage") - see accounts/permissions.py."""
+        from .permissions import has_perm
+        return has_perm(self, perm)
+
     def save(self, *args, **kwargs):
         # A superuser is always an admin, and admins may use the Django admin.
         # One source of truth (role) instead of flags that can drift apart.

@@ -23,16 +23,21 @@ If you delete .env after users have registered, their passwords, emails and
 encryption key are gone.
 
 Pages
-    /accounts/register/        create an account
+    /accounts/register/        create an account (step 1: details + CAPTCHA)
+    /accounts/register/verify/ step 2: enter the 6-digit code emailed to you
     /accounts/login/           sign in (with 2FA if turned on)
     /accounts/dashboard/       account overview and recent activity
     /accounts/2fa/             set up / remove two-factor authentication
     /accounts/password/change/ change password
-    /monitoring/dashboard/     security monitor (role "admin" only)
+    /monitoring/dashboard/     admin panel: security monitor (role "admin" only)
+    /monitoring/users/         admin: every account, role changes, (de)activate, unlock, reset 2FA
+    /monitoring/events/        admin: full audit log with filters
+    /monitoring/honeypot/      admin: honeypot settings, hits, blocked IPs
+    /admin/, /wp-login.php ... HONEYPOT decoy admin logins (the real admin is DJANGO_ADMIN_URL)
     /secure-admin/             Django admin (path set by DJANGO_ADMIN_URL)
 
 Tests and benchmark
-    python manage.py test      (139 tests across accounts, captcha, monitoring)
+    python manage.py test      (193 tests across accounts, captcha, monitoring)
     python benchmark.py        (hashing cost, Argon2 tuning, strength estimator, CAPTCHA)
 
 
@@ -202,6 +207,62 @@ Custom extensions:
     top failing IPs, blocked IPs with unblock, recent events. Non-admin
     access attempts are logged.
   * Users see their own recent account activity on their dashboard.
+
+  User interface ("Checkpoint" design)
+  * Sign-up / sign-in pages: split screen with a checkpoint rail that lights
+    up live as each defence is passed (static/js/rail.js).
+  * Admin panel: sidebar layout; Security monitor and Honeypot pages are
+    LIVE - new events stream into the feed and the figures update every
+    4 s (static/js/live.js polling /monitoring/api/live/). Live polling is
+    sent with "X-Live-Poll: 1" and does not count as activity, so the
+    15-minute idle sign-out still works on an unattended admin screen.
+    The feed is built with textContent only (attacker-chosen usernames
+    cannot inject HTML).
+  * Fonts: IBM Plex (SIL Open Font License, static/fonts/plex/OFL.txt),
+    self-hosted because the CSP allows fonts only from 'self'.
+  * Still no inline scripts or styles anywhere (strict CSP).
+
+  Role-based access control (accounts/permissions.py)
+  * One table maps each role to permissions; every protected view asks for a
+    permission (permission_required), checked on the server on every request.
+      user : account.view_own, account.change_own
+      admin: + monitor.view, users.view_all, users.manage, events.view_all,
+               ips.manage, honeypot.manage
+  * Admins see every account (incl. decrypted email) and every event, but
+    never secrets: password hashes, 2FA secrets and backup codes are not shown.
+  * Viewing a user's details is itself logged (admin_viewed_user); every
+    change is logged (admin_user_action). Admins cannot change their own
+    account, and the last active admin cannot be demoted or deactivated.
+  * Refused access: 403 + "unauthorised_dashboard_access" event.
+
+  Honeypot (monitoring/honeypot.py, settings on /monitoring/honeypot/)
+  * Form trap: hidden "website" field on sign-up/login (can be switched off).
+  * Fake admin login pages at paths scanners try (/admin/, /wp-login.php,
+    /phpmyadmin/ ...; editable). Visits are logged; a login attempt is
+    logged with the username tried (never the password) and blocks the IP
+    (IDS rule R6, block length set by the admin). Plain visits block only
+    after N visits, and the decoy form is CSRF-protected, so a malicious
+    site cannot get innocent visitors blocked. Real paths of the site cannot
+    be made into traps. A signed-in admin testing a decoy is never blocked.
+  * Locked yourself out anyway?  python manage.py unblock_ip 127.0.0.1
+
+  Email verification at sign-up (accounts/email_otp.py)
+  * The account is created ONLY after the 6-digit code emailed to the given
+    address is entered, so nobody can register with someone else's email.
+  * Until then the validated details sit in the server-side session,
+    Fernet-encrypted; the password is already an Argon2id hash there.
+  * Code from `secrets`; only an HMAC of it is stored (per-code nonce,
+    constant-time compare). 10-minute expiry, 5 wrong tries cancel the
+    sign-up, single use, bound to the browser session.
+  * "Send a new code": 60 s cooldown, at most 3, old code stops working;
+    verify/resend endpoints are rate limited. Pending sign-ups expire after
+    30 minutes. Events: registration_otp_sent, email_otp_failed,
+    email_verified, registration_otp_send_failed.
+  * Sending real email (Gmail): put in .env
+        EMAIL_HOST_USER=youraddress@gmail.com
+        EMAIL_HOST_PASSWORD=<16-character Gmail app password>
+    (Google account -> Security -> 2-Step Verification -> App passwords).
+    Without these, the email is printed in the runserver terminal.
 
   HTTP hardening
   * Strict CSP: no 'unsafe-inline'; all JS and CSS are external files from 'self'.

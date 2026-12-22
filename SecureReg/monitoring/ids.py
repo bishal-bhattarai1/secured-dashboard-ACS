@@ -10,6 +10,9 @@ Every logged security event is analysed here. Rules (thresholds in settings):
                             still protects the account)
   R4  ATTACK PROBING        repeated SQLi/XSS/traversal signatures  -> block IP
   R5  BOT TRAP              hidden honeypot field filled in         -> block IP
+  R6  FAKE ADMIN LOGIN      login attempt on a decoy admin page     -> block IP
+                            (plain visits: after N visits from one IP)
+  R5/R6 follow the admin's Honeypot settings (on/off, block length).
 
 SECURITY: rate limiting slows one client down; the IDS looks at PATTERNS
 across time, IPs and accounts, and responds automatically (temporary block)
@@ -22,7 +25,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.utils import timezone
 
-from .models import BlockedIP, SecurityEvent
+from .models import BlockedIP, HoneypotConfig, SecurityEvent
 
 # --- Attack signatures (R4). DETECTION only: the ORM's parameterised queries
 # and template auto-escaping already neutralise these. Logging them reveals
@@ -112,6 +115,29 @@ def analyse_event(event):
         if count >= settings.IDS_SIGNATURE_BLOCK_THRESHOLD:
             block_ip(ip, f"Attack probing: {count} malicious payloads")
 
-    elif event.event_type == "honeypot_triggered" and ip:
+    elif event.event_type in HONEYPOT_EVENTS and ip:
+        _honeypot_rule(event, recent)
+
+
+HONEYPOT_EVENTS = ("honeypot_triggered", "honeypot_trap_login", "honeypot_trap_visit")
+
+
+def _honeypot_rule(event, recent):
+    config = HoneypotConfig.load()
+    ip = event.ip_address
+    if not config.auto_block_enabled or is_blocked(ip):
+        return
+    if event.details.get("admin_test") == "yes":   # a signed-in admin testing the trap
+        return
+    seconds = config.block_minutes * 60
+    if event.event_type == "honeypot_triggered":
         # R5 - only bots fill a field that humans cannot see
-        block_ip(ip, "Bot detected: honeypot field filled")
+        block_ip(ip, "Bot detected: honeypot field filled", seconds)
+    elif event.event_type == "honeypot_trap_login":
+        # R6 - nobody legitimate logs in on a decoy admin page
+        block_ip(ip, f"Honeypot: login attempt on decoy /{event.path.strip('/')}", seconds)
+    else:
+        visits = recent.filter(event_type="honeypot_trap_visit", ip_address=ip).exclude(
+            details__admin_test="yes").count()
+        if visits >= config.visit_block_threshold:
+            block_ip(ip, f"Honeypot: {visits} visits to decoy admin pages", seconds)

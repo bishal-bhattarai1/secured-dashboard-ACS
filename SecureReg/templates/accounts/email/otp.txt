@@ -1,0 +1,13 @@
+{% autoescape off %}Hello {{ username }},
+
+Your SecureReg verification code is:
+
+    {{ code }}
+
+Enter it on the "Verify your email" page to finish creating your account.
+The code expires in {{ minutes }} minutes and can be used once.
+
+If you did not try to create a SecureReg account, ignore this email: no account
+will be created without this code. Never share the code with anyone - SecureReg
+staff will never ask you for it.
+{% endautoescape %}

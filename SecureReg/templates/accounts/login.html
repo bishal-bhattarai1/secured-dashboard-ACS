@@ -1,25 +1,27 @@
-{% extends "base.html" %}
-{% load static %}
+{% extends "layouts/auth.html" %}
+{% load static checkpoint_tags %}
 {% block title %}Sign in{% endblock %}
-{% block container_class %}narrow{% endblock %}
+{% block rail_title %}Sign-in checks{% endblock %}
+{% block rail_intro %}Up to three layers stand between a stranger and your account.{% endblock %}
+{% block rail %}{% if form.require_captcha %}{% checkpoints "login" current="password" %}{% else %}{% checkpoints "login" current="password" skip="human" %}{% endif %}{% endblock %}
+{% block auth_top %}<span>New here?</span> <a href="{% url 'accounts:register' %}">Create an account</a>{% endblock %}
 {% block content %}
-<section class="card">
-  <h1>Sign in</h1>
-  {% if form.non_field_errors %}
-    <div class="alert alert-error">{% for e in form.non_field_errors %}{{ e }} {% endfor %}</div>
-  {% endif %}
-  <form method="post" novalidate>
-    {% csrf_token %}
-    <input type="hidden" name="next" value="{{ next }}">
-    {% include "accounts/_field.html" with field=form.username %}
-    {% include "accounts/_password_field.html" with field=form.password %}
-    {% include "captcha/widget.html" %}
-    <button type="submit" class="btn btn-block">Sign in</button>
-  </form>
-  <p class="muted center">New here? <a href="{% url 'accounts:register' %}">Create an account</a></p>
-</section>
+<h1>Sign in</h1>
+<p class="lede">Use your username and password.</p>
+{% if form.non_field_errors %}
+  <div class="alert alert-error">{% for e in form.non_field_errors %}{{ e }} {% endfor %}</div>
+{% endif %}
+<form method="post" novalidate id="login-form" data-flow="login">
+  {% csrf_token %}
+  <input type="hidden" name="next" value="{{ next }}">
+  {% include "accounts/_field.html" with field=form.username %}
+  {% include "accounts/_password_field.html" with field=form.password %}
+  {% include "captcha/widget.html" %}
+  <button type="submit" class="btn btn-block">Sign in</button>
+</form>
 {% endblock %}
 {% block scripts %}
 <script src="{% static 'js/strength.js' %}"></script>
 <script src="{% static 'js/captcha.js' %}"></script>
+<script src="{% static 'js/rail.js' %}"></script>
 {% endblock %}

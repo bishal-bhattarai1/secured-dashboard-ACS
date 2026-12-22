@@ -1,0 +1,4 @@
+<form method="post" action="{% url 'monitoring:user_action' target.pk %}" class="inline-form">
+  {% csrf_token %}<input type="hidden" name="action" value="{{ action }}">
+  <button type="submit" class="btn btn-small {{ style }}">{{ label }}</button>
+</form>

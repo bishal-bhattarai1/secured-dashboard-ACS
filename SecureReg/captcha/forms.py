@@ -30,6 +30,7 @@ from django.conf import settings
 from django.core import signing
 
 from monitoring.audit import log_event
+from monitoring.models import HoneypotConfig
 
 from . import service
 
@@ -107,7 +108,7 @@ class BotProtectionMixin(forms.Form):
     def clean_bot_protection(self):
         """Run before any expensive work (e.g. password hashing). Raises ValidationError."""
         data = self.data
-        if data.get("website"):
+        if data.get("website") and HoneypotConfig.load().form_trap_enabled:
             log_event(self.request, "honeypot_triggered", severity="critical")
             raise forms.ValidationError("Request rejected.", code="bot")
 

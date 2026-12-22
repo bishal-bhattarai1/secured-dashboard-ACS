@@ -1,0 +1,7 @@
+{# Live status pill; static/js/live.js polls the URL below every few seconds. #}
+<div class="live" id="live" data-state="live" data-url="{% url 'monitoring:live_api' %}"
+     data-after="{{ last_id }}" data-scope="{{ scope|default:'all' }}" role="status">
+  <span class="live-dot" aria-hidden="true"></span>
+  <span id="live-text">Live</span>
+  <button type="button" id="live-toggle" aria-pressed="false">Pause</button>
+</div>

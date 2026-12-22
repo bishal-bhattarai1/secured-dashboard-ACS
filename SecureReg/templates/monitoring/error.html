@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Error {{ code }}{% endblock %}
-{% block container_class %}narrow{% endblock %}
 {% block content %}
-<section class="card center">
-  <h1 class="error-code">{{ code }}</h1>
-  <p>{{ message }}</p>
+<div class="error-page">
+  <p class="error-code">{{ code }}</p>
+  <h1>{% if code == 403 %}You can't open this page{% elif code == 404 %}This page doesn't exist{% elif code == 429 %}Slow down{% else %}Something went wrong{% endif %}</h1>
+  <p class="lede">{{ message }}</p>
   <a class="btn" href="/">Go to the home page</a>
-</section>
+</div>
 {% endblock %}

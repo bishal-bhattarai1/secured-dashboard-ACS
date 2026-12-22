@@ -2,10 +2,12 @@
 {% block title %}Backup codes{% endblock %}
 {% block container_class %}narrow{% endblock %}
 {% block content %}
-<section class="card">
-  <h1>Two-factor authentication is on</h1>
-  <div class="alert alert-warning">Save these backup codes now. They are shown <strong>only once</strong>.
-    Each code works one time if you lose your phone.</div>
+<div class="page-head">
+  <h1>Two-factor is on</h1>
+  <p class="lede">Save these backup codes somewhere safe. Each works once, if you lose your phone.</p>
+</div>
+<section class="panel">
+  <div class="alert alert-warning">These codes are shown <strong>only once</strong>. We keep only scrambled copies, so we cannot show them again.</div>
   <ul class="codes">{% for c in codes %}<li><code>{{ c }}</code></li>{% endfor %}</ul>
   <a class="btn btn-block" href="{% url 'accounts:dashboard' %}">I have saved my codes</a>
 </section>

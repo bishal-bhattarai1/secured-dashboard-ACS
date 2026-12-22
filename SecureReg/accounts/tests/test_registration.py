@@ -7,7 +7,7 @@ from django.urls import reverse
 
 from monitoring.models import BlockedIP, SecurityEvent
 
-from .helpers import STRONG_PASSWORD, bot_fields
+from .helpers import STRONG_PASSWORD, bot_fields, emailed_code
 
 User = get_user_model()
 URL = reverse("accounts:register")
@@ -23,8 +23,18 @@ class RegistrationTests(TestCase):
         data.update(overrides)
         return self.client.post(URL, data)
 
+    def register(self, **overrides):
+        """Fill in the form AND enter the emailed code (the full sign-up)."""
+        resp = self.post(**overrides)
+        if resp.status_code != 302:
+            return resp
+        return self.client.post(reverse("accounts:verify_email"), {"code": emailed_code()})
+
     def test_register_success_hashes_with_peppered_argon2id(self):
         resp = self.post()
+        self.assertRedirects(resp, reverse("accounts:verify_email"))
+        self.assertFalse(User.objects.exists())                      # not until the email is verified
+        resp = self.client.post(reverse("accounts:verify_email"), {"code": emailed_code()})
         self.assertRedirects(resp, reverse("accounts:login"))
         user = User.objects.get(username="alice")
         self.assertTrue(user.password.startswith("argon2_peppered$argon2id$"))
@@ -60,14 +70,14 @@ class RegistrationTests(TestCase):
         self.assertFalse(User.objects.exists())
 
     def test_username_case_insensitive_unique(self):
-        self.post()
-        resp = self.post(username="ALICE", email="other@example.com")
+        self.register()
+        resp = self.register(username="ALICE", email="other@example.com")
         self.assertContains(resp, "not available")
         self.assertEqual(User.objects.count(), 1)
 
     def test_email_unique_case_insensitive(self):
-        self.post()
-        self.post(username="bob", email="ALICE@example.COM")
+        self.register()
+        self.register(username="bob", email="ALICE@example.COM")
         self.assertEqual(User.objects.count(), 1)
 
     def test_invalid_username_characters(self):
@@ -84,7 +94,7 @@ class RegistrationTests(TestCase):
     def test_register_with_grid_and_slider(self):
         for n, (kind, answer) in enumerate((("grid", "2,5,8"), ("slider", "140"))):
             fields = bot_fields(self.client, kind=kind, answer=answer)
-            self.post(username=f"user{n}", email=f"user{n}@example.com", **fields)
+            self.register(username=f"user{n}", email=f"user{n}@example.com", **fields)
         self.assertEqual(User.objects.count(), 2)
 
     def test_slider_bot_drag_rejected(self):
@@ -103,8 +113,8 @@ class RegistrationTests(TestCase):
 
     def test_captcha_cannot_be_replayed(self):
         fields = bot_fields(self.client)
-        self.post(**fields)
-        self.post(username="bob", email="bob@example.com", **fields)   # same solved captcha again
+        self.register(**fields)
+        self.register(username="bob", email="bob@example.com", **fields)   # same solved captcha again
         self.assertEqual(User.objects.count(), 1)
 
     def test_honeypot_blocks_bot_ip(self):

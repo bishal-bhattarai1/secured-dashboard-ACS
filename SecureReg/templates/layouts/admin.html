@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block body_class %}admin-body{% endblock %}
+{% block shell %}
+<div class="admin">
+  <aside class="sidebar">
+    {% include "partials/brand.html" %}
+    <p class="side-section">Admin panel</p>
+    {% with n=request.resolver_match.url_name %}
+    <nav class="side-nav" aria-label="Admin panel">
+      <a href="{% url 'monitoring:dashboard' %}"{% if n == "dashboard" %} aria-current="page"{% endif %}>Security monitor</a>
+      <a href="{% url 'monitoring:users' %}"{% if n == "users" or n == "user_detail" %} aria-current="page"{% endif %}>Users</a>
+      <a href="{% url 'monitoring:events' %}"{% if n == "events" %} aria-current="page"{% endif %}>All events</a>
+      <a href="{% url 'monitoring:honeypot' %}"{% if n == "honeypot" %} aria-current="page"{% endif %}>Honeypot
+        <span class="side-count" id="side-hp" data-stat="hp_hits" data-live-url="{% url 'monitoring:live_api' %}" title="Honeypot hits in the last 24 hours"></span></a>
+    </nav>
+    {% endwith %}
+    <div class="side-user">
+      <span class="muted">Signed in as</span>
+      <strong>{{ user.username }}</strong>
+      <div class="links">
+        <a href="{% url 'accounts:dashboard' %}">My account</a>
+        <form method="post" action="{% url 'accounts:logout' %}" class="inline-form">
+          {% csrf_token %}<button type="submit" class="btn-link">Sign out</button>
+        </form>
+      </div>
+    </div>
+  </aside>
+  <div class="admin-main">
+    {% include "partials/banners.html" %}
+    <main id="main">
+      {% include "partials/messages.html" %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+{% endblock %}

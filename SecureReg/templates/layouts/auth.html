@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block body_class %}auth-body{% endblock %}
+{% block shell %}
+<div class="auth">
+  <aside class="rail" aria-label="Security checkpoints">
+    {% include "partials/brand.html" %}
+    <div>
+      <p class="rail-title">{% block rail_title %}Security checkpoints{% endblock %}</p>
+      <p class="rail-intro">{% block rail_intro %}{% endblock %}</p>
+    </div>
+    {% block rail %}{% endblock %}
+    <p class="rail-foot">Passwords are stored as salted, peppered Argon2id hashes. Your email is encrypted. Every sign-in is logged so you can spot anything unusual.</p>
+  </aside>
+  <div class="auth-main">
+    {% include "partials/banners.html" %}
+    <nav class="auth-top" aria-label="Account">{% block auth_top %}{% endblock %}</nav>
+    <main id="main" class="auth-form">
+      {% include "partials/messages.html" %}
+      {% block content %}{% endblock %}
+    </main>
+    <footer class="footer">SecureReg, a secure user registration system for CET324 Advanced Cyber Security.</footer>
+  </div>
+</div>
+{% endblock %}

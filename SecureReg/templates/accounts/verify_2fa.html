@@ -1,15 +1,16 @@
-{% extends "base.html" %}
-{% block title %}Two-factor verification{% endblock %}
-{% block container_class %}narrow{% endblock %}
+{% extends "layouts/auth.html" %}
+{% load checkpoint_tags %}
+{% block title %}Two-factor code{% endblock %}
+{% block rail_title %}Sign-in checks{% endblock %}
+{% block rail_intro %}Your password was accepted. One more check.{% endblock %}
+{% block rail %}{% checkpoints "login" current="2fa" %}{% endblock %}
+{% block auth_top %}<a href="{% url 'accounts:login' %}">Cancel and start again</a>{% endblock %}
 {% block content %}
-<section class="card">
-  <h1>Two-factor verification</h1>
-  <p class="muted">Enter the 6-digit code from your authenticator app, or one of your backup codes.</p>
-  <form method="post" novalidate>
-    {% csrf_token %}
-    {% include "accounts/_field.html" with field=form.code %}
-    <button type="submit" class="btn btn-block">Verify</button>
-  </form>
-  <p class="muted center"><a href="{% url 'accounts:login' %}">Cancel and start again</a></p>
-</section>
+<h1>Enter your two-factor code</h1>
+<p class="lede">Open your authenticator app and type the 6-digit code shown for SecureReg. Lost your phone? Use one of your backup codes.</p>
+<form method="post" novalidate>
+  {% csrf_token %}
+  {% include "accounts/_field.html" with field=form.code %}
+  <button type="submit" class="btn btn-block">Verify and sign in</button>
+</form>
 {% endblock %}

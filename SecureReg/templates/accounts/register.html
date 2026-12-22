@@ -1,40 +1,41 @@
-{% extends "base.html" %}
-{% load static %}
+{% extends "layouts/auth.html" %}
+{% load static checkpoint_tags %}
 {% block title %}Create account{% endblock %}
-{% block container_class %}narrow{% endblock %}
+{% block rail_title %}Four checks before your account exists{% endblock %}
+{% block rail_intro %}Each one lights up as you pass it. Nothing is saved until the email code is confirmed.{% endblock %}
+{% block rail %}{% checkpoints "register" current="details" %}{% endblock %}
+{% block auth_top %}<span>Already registered?</span> <a href="{% url 'accounts:login' %}">Sign in</a>{% endblock %}
 {% block content %}
-<section class="card">
-  <h1>Create your account</h1>
-  <p class="muted">Your password is checked against 10,000 common passwords and stored with Argon2id.</p>
+<h1>Create your account</h1>
+<p class="lede">Pick a username and a strong password. We then email you a 6-digit code to confirm the address.</p>
 
-  {% if form.non_field_errors %}
-    <div class="alert alert-error">{% for e in form.non_field_errors %}{{ e }} {% endfor %}</div>
-  {% endif %}
+{% if form.non_field_errors %}
+  <div class="alert alert-error">{% for e in form.non_field_errors %}{{ e }} {% endfor %}</div>
+{% endif %}
 
-  <form method="post" novalidate id="register-form"
-        data-strength-url="{% url 'password_strength_api' %}">
-    {% csrf_token %}
-    {% include "accounts/_field.html" with field=form.username %}
-    {% include "accounts/_field.html" with field=form.email %}
+<form method="post" novalidate id="register-form" data-flow="register"
+      data-strength-url="{% url 'password_strength_api' %}">
+  {% csrf_token %}
+  {% include "accounts/_field.html" with field=form.username %}
+  {% include "accounts/_field.html" with field=form.email %}
 
-    {% include "accounts/_password_field.html" with field=form.password1 %}
-    <div class="password-tools">
-      <button type="button" class="btn btn-secondary btn-small" id="generate-password">Generate strong password</button>
-      <span class="muted small" id="generated-note" hidden>Generated - save it in your password manager.</span>
-    </div>
-    {% include "accounts/_strength_meter.html" %}
+  {% include "accounts/_password_field.html" with field=form.password1 %}
+  <div class="password-tools">
+    <button type="button" class="btn btn-secondary btn-small" id="generate-password">Generate a strong password</button>
+    <span class="muted small" id="generated-note" hidden>Generated. Save it in your password manager.</span>
+  </div>
+  {% include "accounts/_strength_meter.html" %}
 
-    {% include "accounts/_password_field.html" with field=form.password2 %}
-    <p class="match" id="password-match" aria-live="polite"></p>
+  {% include "accounts/_password_field.html" with field=form.password2 %}
+  <p class="match" id="password-match" aria-live="polite"></p>
 
-    {% include "captcha/widget.html" %}
+  {% include "captcha/widget.html" %}
 
-    <button type="submit" class="btn btn-block">Create account</button>
-  </form>
-  <p class="muted center">Already registered? <a href="{% url 'accounts:login' %}">Sign in</a></p>
-</section>
+  <button type="submit" class="btn btn-block">Send my email code</button>
+</form>
 {% endblock %}
 {% block scripts %}
 <script src="{% static 'js/strength.js' %}"></script>
 <script src="{% static 'js/captcha.js' %}"></script>
+<script src="{% static 'js/rail.js' %}"></script>
 {% endblock %}

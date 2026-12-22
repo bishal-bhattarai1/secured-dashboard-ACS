@@ -1,0 +1,74 @@
+{% extends "layouts/admin.html" %}
+{% load static security_tags %}
+{% block title %}{{ target.username }}{% endblock %}
+{% block content %}
+<p class="small"><a href="{% url 'monitoring:users' %}">Back to all users</a></p>
+<div class="admin-head">
+  <div class="user-cell">
+    <span class="avatar{% if target.is_admin %} avatar-admin{% endif %}" aria-hidden="true">{{ target.username|slice:":1" }}</span>
+    <h1>{{ target.username }}</h1>
+    {% if target.is_superuser %}<span class="badge badge-critical">superuser</span>{% elif target.role == "admin" %}<span class="badge badge-critical">admin</span>{% else %}<span class="badge badge-neutral">user</span>{% endif %}
+    {% if not target.is_active %}<span class="badge badge-critical">deactivated</span>{% endif %}
+    {% if target.locked_until and target.locked_until > now %}<span class="badge badge-warn">locked</span>{% endif %}
+  </div>
+</div>
+
+<div class="grid grid-2">
+  <section class="panel">
+    <h2>Account</h2>
+    <dl class="facts">
+      <dt>Email</dt><dd>{{ target.email|default:"None" }}</dd>
+      <dt>Joined</dt><dd>{{ target.date_joined|date:"j M Y, H:i" }}</dd>
+      <dt>Last sign-in</dt><dd>{{ target.last_login|date:"j M Y, H:i"|default:"Never" }}{% if target.last_login_ip %} from <code>{{ target.last_login_ip }}</code>{% endif %}</dd>
+      <dt>Password changed</dt><dd>{{ target.password_changed_at|timesince }} ago</dd>
+      <dt>Old passwords kept</dt><dd>{{ history_count }} (as hashes, to block reuse)</dd>
+      <dt>Two-factor</dt><dd>{% if target.totp_enabled %}On, {{ backup_codes_left }} backup code{{ backup_codes_left|pluralize }} left{% else %}Off{% endif %}</dd>
+      <dt>Failed sign-ins</dt><dd>{{ target.failed_login_count }} in a row, {{ target.lockout_count }} lockout{{ target.lockout_count|pluralize }} so far</dd>
+      <dt>Locked until</dt><dd>{% if target.locked_until and target.locked_until > now %}{{ target.locked_until|date:"j M, H:i:s" }}{% else %}Not locked{% endif %}</dd>
+    </dl>
+    <p class="muted small">Password hashes, 2FA secrets and backup codes are never shown, not even to admins.</p>
+  </section>
+
+  <section class="panel">
+    <h2>What this account can do</h2>
+    <ul class="perm-list">{% for p in permissions %}<li><code>{{ p }}</code></li>{% empty %}<li class="muted">Nothing: the account is deactivated.</li>{% endfor %}</ul>
+    <h2>Actions</h2>
+    {% if is_self %}
+      <p class="muted">This is your own account. Admins can't change their own role or status here, so nobody locks themselves out by mistake.</p>
+    {% else %}
+      <div class="action-row">
+        {% if target.role == "admin" or target.is_superuser %}
+          {% include "monitoring/_user_action.html" with action="make_user" label="Make normal user" style="btn-secondary" %}
+        {% else %}
+          {% include "monitoring/_user_action.html" with action="make_admin" label="Make admin" style="btn-secondary" %}
+        {% endif %}
+        {% if target.locked_until and target.locked_until > now or target.failed_login_count %}
+          {% include "monitoring/_user_action.html" with action="unlock" label="Clear lockout" style="btn-secondary" %}
+        {% endif %}
+        {% if target.totp_enabled %}
+          {% include "monitoring/_user_action.html" with action="reset_2fa" label="Remove two-factor" style="btn-secondary" %}
+        {% endif %}
+        {% if target.is_active %}
+          {% include "monitoring/_user_action.html" with action="deactivate" label="Deactivate account" style="btn-danger" %}
+        {% else %}
+          {% include "monitoring/_user_action.html" with action="activate" label="Activate account" style="btn-secondary" %}
+        {% endif %}
+      </div>
+      <p class="muted small">Every action is recorded in the audit log under your name.</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="panel"><h2>Activity for this account</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Time</th><th>Event</th><th>By</th><th>IP</th><th>Details</th></tr></thead>
+    <tbody>{% for e in events %}
+      <tr><td>{{ e.timestamp|date:"j M, H:i:s" }}</td>
+        <td><span class="badge badge-{{ e.severity }}">{{ e.severity }}</span> {{ e.event_type|event_label }}</td>
+        <td>{{ e.username|default:"-" }}</td><td>{% if e.ip_address %}<code>{{ e.ip_address }}</code>{% else %}-{% endif %}</td>
+        <td class="small">{% for k, v in e.details.items %}{{ k }}={{ v }} {% endfor %}</td></tr>
+    {% empty %}<tr><td colspan="5" class="muted">No activity yet.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{% static 'js/live.js' %}"></script>{% endblock %}

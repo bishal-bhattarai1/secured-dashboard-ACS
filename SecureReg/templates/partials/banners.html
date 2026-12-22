@@ -1,0 +1,9 @@
+{% if demo_mode %}
+  <div class="demo-banner" role="status">Demo mode: passwords expire after 3 minutes and lockouts last 1 minute. Never use this on a real server.</div>
+{% endif %}
+{% if password_expiry_warning %}
+  <div class="expiry-banner" role="status">
+    Your password expires in {{ password_expires_at|timeuntil }}.
+    <a href="{% url 'accounts:change_password' %}">Change it now</a>
+  </div>
+{% endif %}
