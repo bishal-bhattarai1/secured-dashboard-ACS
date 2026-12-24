@@ -18,26 +18,31 @@ On first run, settings.py (python-dotenv) creates a .env file with three
 random secrets made by Python's `secrets` module - SECRET_KEY,
 PASSWORD_PEPPER and FERNET_KEY - plus DEBUG=True for local development.
 .env.example (the template for servers) has DEBUG=False. Keep .env private.
+DEBUG is forced off whenever ALLOWED_HOSTS contains anything other than
+localhost/127.0.0.1, so debug pages (which list every URL) never reach the
+network. Wrong addresses then get the plain "page doesn't exist" page.
 If you delete .env after users have registered, their passwords, emails and
 2FA secrets can no longer be read or checked, because the pepper and
 encryption key are gone.
 
 Pages
-    /accounts/register/        create an account (step 1: details + CAPTCHA)
-    /accounts/register/verify/ step 2: enter the 6-digit code emailed to you
-    /accounts/login/           sign in (with 2FA if turned on)
+    /accounts/invite/<token>/  link from an admin's invitation email (no public sign-up)
+    /accounts/signup/          step 1: choose username + password (email fixed, no CAPTCHA)
+    /accounts/signup/verify/   step 2: enter the 6-digit code emailed to you -> account created
+    /accounts/login/           sign in: password + CAPTCHA, no email code (plus 2FA if turned on)
     /accounts/dashboard/       account overview and recent activity
     /accounts/2fa/             set up / remove two-factor authentication
     /accounts/password/change/ change password
     /monitoring/dashboard/     admin panel: security monitor (role "admin" only)
     /monitoring/users/         admin: every account, role changes, (de)activate, unlock, reset 2FA
+    /monitoring/invitations/   admin: invite a user by email, see and revoke invitations
     /monitoring/events/        admin: full audit log with filters
     /monitoring/honeypot/      admin: honeypot settings, hits, blocked IPs
     /admin/, /wp-login.php ... HONEYPOT decoy admin logins (the real admin is DJANGO_ADMIN_URL)
     /secure-admin/             Django admin (path set by DJANGO_ADMIN_URL)
 
 Tests and benchmark
-    python manage.py test      (193 tests across accounts, captcha, monitoring)
+    python manage.py test      (217 tests across accounts, captcha, monitoring)
     python benchmark.py        (hashing cost, Argon2 tuning, strength estimator, CAPTCHA)
 
 
@@ -45,8 +50,10 @@ Tests and benchmark
 --------------------------------------------------------------------------
 securereg/settings.py   ALL security settings, each commented with its reason
 accounts/
-    models.py           custom User (encrypted email, role, lockout, 2FA), PasswordHistory, BackupCode
-    forms.py            registration / login / 2FA forms (server-side validation)
+    models.py           custom User (encrypted email, role, lockout, 2FA), PasswordHistory, BackupCode,
+                        Invitation
+    invites.py          sign-up by admin invitation (session handling, invitation email)
+    forms.py            invitation sign-up / login / 2FA forms (server-side validation)
     validators.py       custom password validators extending Django's
     password_strength.py  pattern-aware strength estimator (zxcvbn-style)
     hashers.py          Argon2id + secret pepper (extends Argon2PasswordHasher)
@@ -107,10 +114,25 @@ Custom extensions:
   * Django ORM only, no raw SQL: values are always bound parameters, which
     prevents SQL injection.
 
-  Registration
+  Registration (by admin invitation only, accounts/invites.py)
+  * There is no public sign-up page. An admin enters the person's email on
+    /monitoring/invitations/; that address gets a single-use link.
+  * The link holds a random 256-bit token; only its SHA-256 is stored, the
+    email is encrypted, and it expires after INVITE_TTL_HOURS (48). A new
+    invitation to the same address cancels the old link; admins can revoke.
+    Opening it moves the token into the session and off the URL, and the
+    token is masked in the audit log path.
+  * The invitee picks a username and password; the email is fixed by the
+    invitation. A 6-digit code goes to the same address; entering it creates
+    the account and uses up the invitation. There is no automatic sign-in:
+    the person is sent to the sign-in page (password + CAPTCHA).
+  * No CAPTCHA on the sign-up page: only the holder of the single-use link
+    gets there, and the emailed code proves the mailbox. The invisible bot
+    checks (hidden honeypot field, 3-second minimum fill time) still run.
   * Username allow-list [A-Za-z0-9_.-], 3-30 characters, case-insensitive unique
     (enforced by a DB constraint). Blocks homoglyph look-alike names.
-  * Email normalised to lowercase, unique.
+  * Email normalised to lowercase, unique, and never changeable after the
+    account exists (blocked in the model; read-only in the Django admin).
   * Live strength meter, show/hide toggle, "passwords match" indicator,
     generator using crypto.getRandomValues with rejection sampling (no modulo bias).
   * Server re-checks everything; the JavaScript only helps the user.
@@ -165,7 +187,7 @@ Custom extensions:
     for unknown users.
   * Account lockout after 5 failures: 1 min, 2, 4 ... capped at 1 hour. Lives in
     the auth backend, so it also protects the admin.
-  * CAPTCHA on login after 3 failed logins from the same IP.
+  * CAPTCHA on EVERY login (not on sign-up, see Registration).
   * TOTP 2FA (RFC 6238): QR setup, verified before it is turned on, replay
     protection, 5 tries per login, 8 single-use backup codes. Turning it off
     needs the password and a current code.
@@ -244,7 +266,11 @@ Custom extensions:
     after N visits, and the decoy form is CSRF-protected, so a malicious
     site cannot get innocent visitors blocked. Real paths of the site cannot
     be made into traps. A signed-in admin testing a decoy is never blocked.
+  * Honeypot and IDS records are admin-only: they are excluded from a user's
+    own "Recent activity", even when an attacker tried that user's name.
   * Locked yourself out anyway?  python manage.py unblock_ip 127.0.0.1
+  * Old events: python manage.py prune_events  (keeps 180 days and every critical
+    event; there is deliberately no button for this in the admin panel)
 
   Email verification at sign-up (accounts/email_otp.py)
   * The account is created ONLY after the 6-digit code emailed to the given

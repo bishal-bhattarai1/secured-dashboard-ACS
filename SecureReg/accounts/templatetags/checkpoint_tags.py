@@ -5,14 +5,13 @@ register = template.Library()
 
 FLOWS = {
     "register": [
-        ("details", "Account details", "A unique username and your email address"),
+        ("details", "Account details", "A unique username; your email comes from the invitation"),
         ("password", "Password", "Long, not a common password, hard to guess"),
-        ("human", "Human check", "Keeps automated sign-ups out"),
         ("email", "Email code", "Proves the email address is yours"),
     ],
     "login": [
         ("password", "Password", "Locks for a while after repeated wrong tries"),
-        ("human", "Human check", "Appears after 3 failed sign-ins"),
+        ("human", "Human check", "Required on every sign-in"),
         ("2fa", "Two-factor code", "Only if you turned it on"),
     ],
 }

@@ -68,17 +68,37 @@ class LoginTests(TestCase):
         cache.clear()
         self.assertRedirects(self.login(), reverse("accounts:dashboard"))
 
-    def test_captcha_required_after_failures(self):
-        self.login(password="bad-password-1")
-        self.login(password="bad-password-2")
-        self.assertNotContains(self.client.get(URL), "captcha-image")   # 2 failures: no CAPTCHA yet
-        self.login(password="bad-password-3")
-        resp = self.client.get(URL)
-        self.assertContains(resp, "captcha-image")                        # 3 failures from this IP: CAPTCHA
-        # Without a valid captcha, even the right password fails now.
-        fields = bot_fields(self.client, solve=False)
+    def test_captcha_required_on_every_sign_in(self):
+        self.assertContains(self.client.get(URL), "captcha-image")        # first visit already
+        fields = bot_fields(self.client, solve=False)                    # wrong answer
         resp = self.client.post(URL, {"username": "alice", "password": STRONG_PASSWORD, **fields})
+        self.assertEqual(resp.status_code, 200)                           # right password is not enough
+        resp = self.client.post(URL, {"username": "alice", "password": STRONG_PASSWORD})   # no CAPTCHA at all
         self.assertEqual(resp.status_code, 200)
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_wrong_captcha_rejected_and_logged(self):
+        self.login(**bot_fields(self.client, solve=False))
+        self.assertTrue(SecurityEvent.objects.filter(event_type="captcha_failed").exists())
+
+    def test_login_with_grid_and_slider(self):
+        for kind, answer in (("grid", "2,5,8"), ("slider", "140")):
+            resp = self.login(**bot_fields(self.client, kind=kind, answer=answer))
+            self.assertRedirects(resp, reverse("accounts:dashboard"))
+            self.client.post(reverse("accounts:logout"))
+
+    def test_slider_bot_drag_rejected(self):
+        fields = bot_fields(self.client, kind="slider", answer="140")
+        fields["captcha_telemetry"] = '{"input": "pointer", "duration": 900, "moves": 30, "y_var": 0}'
+        self.assertEqual(self.login(**fields).status_code, 200)
+        self.assertTrue(SecurityEvent.objects.filter(event_type="captcha_bot_drag").exists())
+
+    def test_captcha_cannot_be_replayed(self):
+        fields = bot_fields(self.client)
+        self.client.post(URL, {"username": "alice", "password": "wrong-password-123", **fields})
+        resp = self.client.post(URL, {"username": "alice", "password": STRONG_PASSWORD, **fields})   # same solved CAPTCHA
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotIn("_auth_user_id", self.client.session)
 
     def test_open_redirect_blocked(self):
         resp = self.login(next="https://evil.example.com/")

@@ -72,10 +72,18 @@
     </table></div>
     <h2>Most trapped IPs</h2>
     <div class="table-wrap"><table>
-      <thead><tr><th>IP</th><th>Hits</th></tr></thead>
-      <tbody>{% for r in top_ips %}<tr><td><a href="{% url 'monitoring:events' %}?q={{ r.ip_address|urlencode }}"><code>{{ r.ip_address }}</code></a></td><td>{{ r.n }}</td></tr>
-      {% empty %}<tr><td colspan="2" class="muted">None yet.</td></tr>{% endfor %}</tbody>
+      <thead><tr><th>IP</th><th>Hits</th><th>Action</th></tr></thead>
+      <tbody>{% for r in top_ips %}<tr><td><a href="{% url 'monitoring:events' %}?q={{ r.ip_address|urlencode }}"><code>{{ r.ip_address }}</code></a></td><td>{{ r.n }}</td>
+        <td>{% if r.ip_address in blocked_now %}<span class="badge badge-critical">blocked</span>
+            {% elif r.ip_address == my_ip %}<span class="badge badge-neutral">your address</span>
+            {% else %}<form method="post" action="{% url 'monitoring:block_ip' %}" class="block-form">{% csrf_token %}
+              <input type="hidden" name="ip" value="{{ r.ip_address }}">
+              <label class="sr-only" for="hrs-{{ forloop.counter }}">Block length for {{ r.ip_address }}</label>
+              <select name="hours" id="hrs-{{ forloop.counter }}">{% for h, label in block_hours.items %}<option value="{{ h }}"{% if h == 24 %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+              <button class="btn btn-danger btn-small" type="submit">Block</button></form>{% endif %}</td></tr>
+      {% empty %}<tr><td colspan="3" class="muted">None yet.</td></tr>{% endfor %}</tbody>
     </table></div>
+    <p class="muted small">A blocked IP gets "Access denied" on every page of the site until the block ends.</p>
   </section>
 </div>
 {% endblock %}

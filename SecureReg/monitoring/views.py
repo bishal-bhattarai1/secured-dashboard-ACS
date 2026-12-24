@@ -4,26 +4,31 @@ honeypot) and safe error pages. Every admin page requires a permission from
 accounts/permissions.py (role-based access control).
 """
 from datetime import timedelta
-from functools import wraps
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.db.models import Count, Q
 from django.db.models.functions import TruncHour
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from accounts import crypto
+from accounts import crypto, invites
+from accounts.models import Invitation
 from accounts.permissions import ROLE_PERMISSIONS, permission_required
+from accounts.ratelimit import rate_limit
 
 from .audit import log_event
-from .forms import HoneypotConfigForm
-from .ids import HONEYPOT_EVENTS
+from .forms import HoneypotConfigForm, InviteForm
+from .ids import HONEYPOT_EVENTS, block_ip
 from .labels import details_text, event_label
 from .models import BlockedIP, HoneypotConfig, SecurityEvent
+from .utils import get_client_ip
 
 User = get_user_model()
 
@@ -86,21 +91,55 @@ def unblock_ip(request, pk):
     return redirect("monitoring:honeypot" if request.POST.get("next") == "honeypot" else "monitoring:dashboard")
 
 
+# Lengths an admin can pick when blocking an IP by hand (hours -> label).
+MANUAL_BLOCK_HOURS = {1: "1 hour", 24: "24 hours", 168: "7 days", 720: "30 days"}
+
+
+@permission_required("ips.manage")
+@require_POST   # SECURITY: POST-only, so CSRF-protected
+def block_ip_manual(request):
+    """Block an IP from the Honeypot page: every request from it gets 403 until the block ends."""
+    import ipaddress
+    try:
+        ip = str(ipaddress.ip_address(request.POST.get("ip", "").strip()))
+    except ValueError:
+        messages.error(request, "That is not a valid IP address.")
+        return redirect("monitoring:honeypot")
+    try:
+        hours = int(request.POST.get("hours", "24"))
+    except ValueError:
+        hours = 0
+    if hours not in MANUAL_BLOCK_HOURS:
+        messages.error(request, "Choose a block length from the list.")
+        return redirect("monitoring:honeypot")
+    # SECURITY: blocking your own address would lock every admin on it out of the panel.
+    if ip == get_client_ip(request):
+        messages.error(request, f"{ip} is the address you are using now. Blocking it would lock you out.")
+        return redirect("monitoring:honeypot")
+    block_ip(ip, f"Honeypot: blocked by admin {request.user.username}", seconds=hours * 3600)
+    log_event(request, "ip_blocked_by_admin", username=request.user.username, severity="warning",
+              blocked_ip=ip, hours=hours)
+    messages.success(request, f"{ip} blocked for {MANUAL_BLOCK_HOURS[hours]}. It can no longer open any page.")
+    return redirect("monitoring:honeypot")
+
+
 def _stats_24h(now):
-    last24 = SecurityEvent.objects.filter(timestamp__gte=now - timedelta(hours=24))
-    hp = last24.filter(event_type__in=HONEYPOT_EVENTS)
-    return {
-        "logins_ok": last24.filter(event_type="login_success").count(),
-        "logins_failed": last24.filter(event_type="login_failed").count(),
-        "registrations": last24.filter(event_type="registration_success").count(),
-        "lockouts": last24.filter(event_type="account_locked").count(),
-        "alerts": last24.filter(severity="critical").count(),
-        "blocked_ips": BlockedIP.objects.filter(blocked_until__gt=now).count(),
-        "hp_hits": hp.count(),
-        "hp_logins": hp.filter(event_type="honeypot_trap_login").count(),
-        "hp_form": hp.filter(event_type="honeypot_triggered").count(),
-        "hp_total": SecurityEvent.objects.filter(event_type__in=HONEYPOT_EVENTS).count(),
-    }
+    """Counters for the monitor and honeypot pages. Polled every few seconds by the live feed,
+    so the event counts come from ONE aggregate query rather than one query each."""
+    day = Q(timestamp__gte=now - timedelta(hours=24))
+    stats = SecurityEvent.objects.aggregate(
+        logins_ok=Count("id", filter=day & Q(event_type="login_success")),
+        logins_failed=Count("id", filter=day & Q(event_type="login_failed")),
+        registrations=Count("id", filter=day & Q(event_type="registration_success")),
+        lockouts=Count("id", filter=day & Q(event_type="account_locked")),
+        alerts=Count("id", filter=day & Q(severity="critical")),
+        hp_hits=Count("id", filter=day & Q(event_type__in=HONEYPOT_EVENTS)),
+        hp_logins=Count("id", filter=day & Q(event_type="honeypot_trap_login")),
+        hp_form=Count("id", filter=day & Q(event_type="honeypot_triggered")),
+        hp_total=Count("id", filter=Q(event_type__in=HONEYPOT_EVENTS)),
+    )
+    stats["blocked_ips"] = BlockedIP.objects.filter(blocked_until__gt=now).count()
+    return stats
 
 
 def _event_json(e):
@@ -266,10 +305,52 @@ def user_action(request, pk):
     return back
 
 
+@permission_required("users.manage")
+@require_http_methods(["GET", "POST"])
+@rate_limit("send_invite", methods=("POST",))
+def invitations(request):
+    """
+    The ONLY way to add a user: the admin enters their email, and they get a
+    single-use sign-up link. The raw link exists only in that email.
+    """
+    form = InviteForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        email = form.cleaned_data["email"]
+        invitation, token = Invitation.create_for(email, request.user, settings.INVITE_TTL_HOURS)
+        link = request.build_absolute_uri(reverse("accounts:invite_link", args=[token]))
+        if invites.send_invite_email(email, link, request.user.username):
+            log_event(request, "invite_sent", username=request.user.username, invite=invitation.pk)
+            messages.success(request, f"Invitation sent to {email}. The link works once, for "
+                                      f"{settings.INVITE_TTL_HOURS} hours.")
+            if settings.EMAIL_BACKEND.endswith("console.EmailBackend"):
+                messages.info(request, "Development mode: no email server is set up, so the email was printed "
+                                       "in the terminal where runserver is running.")
+        else:
+            invitation.delete()   # a link nobody received must not stay valid
+            log_event(request, "invite_send_failed", username=request.user.username, severity="warning")
+            messages.error(request, "The invitation email could not be sent. Check EMAIL_HOST_USER and "
+                                    "EMAIL_HOST_PASSWORD in .env, then try again.")
+        return redirect("monitoring:invitations")
+    page, qs = _page(request, Invitation.objects.select_related("invited_by"), 25)
+    return render(request, "monitoring/invitations.html", {"form": form, "page": page, "qs": qs,
+                                                           "hours": settings.INVITE_TTL_HOURS})
+
+
+@permission_required("users.manage")
+@require_POST
+def revoke_invite(request, pk):
+    invitation = get_object_or_404(Invitation, pk=pk, used_at__isnull=True)
+    email = invitation.email
+    invitation.delete()
+    log_event(request, "invite_revoked", username=request.user.username, severity="warning", invite=pk)
+    messages.success(request, f"Invitation for {email} revoked. Its link no longer works.")
+    return redirect("monitoring:invitations")
+
+
 @permission_required("events.view_all")
 @require_GET
 def events_list(request):
-    events = SecurityEvent.objects.all()
+    events = SecurityEvent.objects.defer("user_agent")      # not shown on this page
     etype = request.GET.get("type", "")[:50]
     severity = request.GET.get("severity", "")
     q = request.GET.get("q", "").strip()[:150]
@@ -283,9 +364,15 @@ def events_list(request):
             cond |= Q(ip_address__startswith=q)
         events = events.filter(cond)
     page, qs = _page(request, events, 50)
-    types = SecurityEvent.objects.values_list("event_type", flat=True).distinct().order_by("event_type")
     return render(request, "monitoring/events.html", {
-        "page": page, "qs": qs, "types": types, "etype": etype, "severity": severity, "q": q})
+        "page": page, "qs": qs, "types": _event_types(), "etype": etype, "severity": severity, "q": q})
+
+
+def _event_types():
+    """Event types for the filter menu. A DISTINCT over the whole log is slow once it is large,
+    so the list is cached for a minute (a brand-new type shows up within that minute)."""
+    return cache.get_or_set("event_types", lambda: list(
+        SecurityEvent.objects.order_by("event_type").values_list("event_type", flat=True).distinct()), 60)
 
 
 @permission_required("honeypot.manage")
@@ -313,8 +400,11 @@ def honeypot(request):
         "top_ips": (hits.exclude(ip_address=None).values("ip_address").annotate(n=Count("id")).order_by("-n")[:8]),
         "top_usernames": (hits.filter(event_type="honeypot_trap_login").exclude(username="")
                           .values("username").annotate(n=Count("id")).order_by("-n")[:8]),
-        "blocked": BlockedIP.objects.filter(blocked_until__gt=now, reason__istartswith="honeypot")
-                   | BlockedIP.objects.filter(blocked_until__gt=now, reason__istartswith="bot detected"),
+        "blocked": BlockedIP.objects.filter(Q(reason__istartswith="honeypot") | Q(reason__istartswith="bot detected"),
+                                            blocked_until__gt=now),
+        "blocked_now": set(BlockedIP.objects.filter(blocked_until__gt=now).values_list("ip_address", flat=True)),
+        "my_ip": get_client_ip(request),
+        "block_hours": MANUAL_BLOCK_HOURS,
         "trap_urls": ["/" + p + ("/" if "." not in p.rsplit("/", 1)[-1] else "") for p in config.paths()],
     })
 

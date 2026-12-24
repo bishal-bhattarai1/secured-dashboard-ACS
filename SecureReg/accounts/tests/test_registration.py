@@ -7,19 +7,21 @@ from django.urls import reverse
 
 from monitoring.models import BlockedIP, SecurityEvent
 
-from .helpers import STRONG_PASSWORD, bot_fields, emailed_code
+from .helpers import STRONG_PASSWORD, bot_fields, emailed_code, open_invite
 
 User = get_user_model()
-URL = reverse("accounts:register")
+URL = reverse("accounts:signup")
 
 
 class RegistrationTests(TestCase):
     def setUp(self):
         cache.clear()
 
-    def post(self, **overrides):
-        data = {"username": "alice", "email": "Alice@Example.com",
-                "password1": STRONG_PASSWORD, "password2": STRONG_PASSWORD, **bot_fields(self.client)}
+    def post(self, email="Alice@Example.com", **overrides):
+        """Open an invitation for `email`, then fill in the sign-up form."""
+        open_invite(self.client, email)
+        data = {"username": "alice", "password1": STRONG_PASSWORD, "password2": STRONG_PASSWORD,
+                **bot_fields(self.client)}
         data.update(overrides)
         return self.client.post(URL, data)
 
@@ -35,7 +37,8 @@ class RegistrationTests(TestCase):
         self.assertRedirects(resp, reverse("accounts:verify_email"))
         self.assertFalse(User.objects.exists())                      # not until the email is verified
         resp = self.client.post(reverse("accounts:verify_email"), {"code": emailed_code()})
-        self.assertRedirects(resp, reverse("accounts:login"))
+        self.assertRedirects(resp, reverse("accounts:login"))      # NOT signed in automatically
+        self.assertNotIn("_auth_user_id", self.client.session)
         user = User.objects.get(username="alice")
         self.assertTrue(user.password.startswith("argon2_peppered$argon2id$"))
         self.assertNotIn(STRONG_PASSWORD, user.password)
@@ -71,13 +74,16 @@ class RegistrationTests(TestCase):
 
     def test_username_case_insensitive_unique(self):
         self.register()
+        self.client.post(reverse("accounts:logout"))
         resp = self.register(username="ALICE", email="other@example.com")
         self.assertContains(resp, "not available")
         self.assertEqual(User.objects.count(), 1)
 
     def test_email_unique_case_insensitive(self):
         self.register()
-        self.register(username="bob", email="ALICE@example.COM")
+        self.client.post(reverse("accounts:logout"))
+        resp = self.register(username="bob", email="ALICE@example.COM")
+        self.assertContains(resp, "already exists")
         self.assertEqual(User.objects.count(), 1)
 
     def test_invalid_username_characters(self):
@@ -85,37 +91,12 @@ class RegistrationTests(TestCase):
             self.post(username=bad)
         self.assertFalse(User.objects.exists())
 
-    def test_wrong_captcha_rejected(self):
-        data = bot_fields(self.client, solve=False)
-        self.post(**data)
-        self.assertFalse(User.objects.exists())
-        self.assertTrue(SecurityEvent.objects.filter(event_type="captcha_failed").exists())
-
-    def test_register_with_grid_and_slider(self):
-        for n, (kind, answer) in enumerate((("grid", "2,5,8"), ("slider", "140"))):
-            fields = bot_fields(self.client, kind=kind, answer=answer)
-            self.register(username=f"user{n}", email=f"user{n}@example.com", **fields)
-        self.assertEqual(User.objects.count(), 2)
-
-    def test_slider_bot_drag_rejected(self):
-        fields = bot_fields(self.client, kind="slider", answer="140")
-        fields["captcha_telemetry"] = '{"input": "pointer", "duration": 900, "moves": 30, "y_var": 0}'
-        self.post(**fields)
-        self.assertFalse(User.objects.exists())
-        self.assertTrue(SecurityEvent.objects.filter(event_type="captcha_bot_drag").exists())
-
     def test_under_three_seconds_rejected(self):
         from django.core import signing
         import time
         from captcha.forms import TIMESTAMP_SALT
         self.post(form_ts=signing.dumps(time.time() - 2.5, salt=TIMESTAMP_SALT))
         self.assertFalse(User.objects.exists())
-
-    def test_captcha_cannot_be_replayed(self):
-        fields = bot_fields(self.client)
-        self.register(**fields)
-        self.register(username="bob", email="bob@example.com", **fields)   # same solved captcha again
-        self.assertEqual(User.objects.count(), 1)
 
     def test_honeypot_blocks_bot_ip(self):
         self.post(website="http://spam.example")
@@ -130,6 +111,15 @@ class RegistrationTests(TestCase):
         self.post(form_ts=signing.dumps(time.time(), salt=TIMESTAMP_SALT))
         self.assertFalse(User.objects.exists())
 
+    def test_no_captcha_on_signup(self):
+        open_invite(self.client)
+        html = self.client.get(URL).content.decode()
+        self.assertNotIn("captcha-box", html)
+        self.assertIn('name="website"', html)                    # invisible bot trap still there
+        data = {"username": "alice", "password1": STRONG_PASSWORD, "password2": STRONG_PASSWORD,
+                "form_ts": bot_fields(self.client)["form_ts"], "website": ""}
+        self.assertRedirects(self.client.post(URL, data), reverse("accounts:verify_email"))
+
     def test_csrf_enforced(self):
         client = Client(enforce_csrf_checks=True)
         resp = client.post(URL, {"username": "alice"})
@@ -137,6 +127,7 @@ class RegistrationTests(TestCase):
         self.assertTrue(SecurityEvent.objects.filter(event_type="csrf_failure").exists())
 
     def test_security_headers(self):
+        open_invite(self.client)
         resp = self.client.get(URL)
         self.assertIn("script-src 'self'", resp["Content-Security-Policy"])
         self.assertNotIn("unsafe-inline", resp["Content-Security-Policy"])
@@ -146,6 +137,7 @@ class RegistrationTests(TestCase):
         self.assertIn("camera=()", resp["Permissions-Policy"])
 
     def test_no_inline_scripts_or_styles(self):
+        open_invite(self.client)
         html = self.client.get(URL).content.decode()
         self.assertNotIn("<style", html)
         self.assertNotIn(" style=", html)

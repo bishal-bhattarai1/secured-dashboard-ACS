@@ -413,3 +413,13 @@ fieldset.captcha legend { font-weight: 600; font-size: var(--t-sm); padding: 0 .
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 .switch .help { display: block; margin-top: .1rem; }
+
+/* Read-only value fixed by the server (e.g. the invited email on sign-up). */
+input.input-locked, input.input-locked:disabled {
+  background: var(--mist); color: var(--muted); opacity: 1; cursor: not-allowed;
+  border-style: dashed; -webkit-text-fill-color: currentColor;
+}
+
+/* Honeypot page: Block button with its length picker on one line */
+.block-form { display: flex; gap: .4rem; align-items: center; margin: 0; }
+.block-form select { width: auto; padding: .2rem .4rem; font-size: var(--t-xs); }

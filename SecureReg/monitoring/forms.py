@@ -1,5 +1,8 @@
 """monitoring/forms.py - admin panel forms."""
 from django import forms
+from django.contrib.auth import get_user_model
+
+from accounts import crypto
 
 from .honeypot import path_problem
 from .models import HoneypotConfig
@@ -45,3 +48,15 @@ class HoneypotConfigForm(forms.ModelForm):
             if norm not in seen:
                 seen.append(norm)
         return "\n".join(f"{p}/" if "." not in p.rsplit("/", 1)[-1] else p for p in seen)
+
+
+class InviteForm(forms.Form):
+    email = forms.EmailField(
+        label="Email address", max_length=254,
+        widget=forms.EmailInput(attrs={"autocomplete": "off", "placeholder": "name@gmail.com", "autofocus": True}))
+
+    def clean_email(self):
+        email = crypto.normalise_email(self.cleaned_data["email"])
+        if get_user_model().objects.email_exists(email):
+            raise forms.ValidationError("An account with this email address already exists.")
+        return email

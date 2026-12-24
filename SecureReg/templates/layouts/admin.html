@@ -9,6 +9,7 @@
     <nav class="side-nav" aria-label="Admin panel">
       <a href="{% url 'monitoring:dashboard' %}"{% if n == "dashboard" %} aria-current="page"{% endif %}>Security monitor</a>
       <a href="{% url 'monitoring:users' %}"{% if n == "users" or n == "user_detail" %} aria-current="page"{% endif %}>Users</a>
+      <a href="{% url 'monitoring:invitations' %}"{% if n == "invitations" %} aria-current="page"{% endif %}>Invite users</a>
       <a href="{% url 'monitoring:events' %}"{% if n == "events" %} aria-current="page"{% endif %}>All events</a>
       <a href="{% url 'monitoring:honeypot' %}"{% if n == "honeypot" %} aria-current="page"{% endif %}>Honeypot
         <span class="side-count" id="side-hp" data-stat="hp_hits" data-live-url="{% url 'monitoring:live_api' %}" title="Honeypot hits in the last 24 hours"></span></a>

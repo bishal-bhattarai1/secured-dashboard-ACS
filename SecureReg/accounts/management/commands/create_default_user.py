@@ -16,6 +16,7 @@ from accounts.models import PasswordHistory, User
 
 DEFAULT_USERNAME = "bbishal"
 DEFAULT_PASSWORD = "Bishal@123#$"
+DEFAULT_EMAIL = "bishalbhattarai221@gmail.com"
 
 
 class Command(BaseCommand):
@@ -28,6 +29,7 @@ class Command(BaseCommand):
             user = User(username=DEFAULT_USERNAME)
         # set_password hashes with the project's Argon2id + pepper hasher.
         user.set_password(DEFAULT_PASSWORD)
+        user.email = DEFAULT_EMAIL   # encrypted + blind-indexed by the model
         user.role = User.Role.ADMIN
         user.is_active = True
         user.failed_login_count = 0

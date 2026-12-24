@@ -5,10 +5,12 @@ from . import views
 app_name = "accounts"
 
 urlpatterns = [
-    path("register/", views.register, name="register"),
-    path("register/verify/", views.verify_email, name="verify_email"),
-    path("register/verify/resend/", views.resend_email_code, name="resend_email_code"),
-    path("register/cancel/", views.cancel_registration, name="cancel_registration"),
+    # No public sign-up: accounts are created only from an admin's invitation link.
+    path("invite/<str:token>/", views.invite_link, name="invite_link"),
+    path("signup/", views.signup, name="signup"),
+    path("signup/verify/", views.verify_email, name="verify_email"),
+    path("signup/verify/resend/", views.resend_email_code, name="resend_email_code"),
+    path("signup/cancel/", views.cancel_registration, name="cancel_registration"),
     path("login/", views.login_view, name="login"),
     path("login/verify/", views.verify_2fa, name="verify_2fa"),
     path("logout/", views.logout_view, name="logout"),

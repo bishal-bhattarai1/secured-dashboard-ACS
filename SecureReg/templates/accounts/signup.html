@@ -1,13 +1,14 @@
 {% extends "layouts/auth.html" %}
 {% load static checkpoint_tags %}
 {% block title %}Create account{% endblock %}
-{% block rail_title %}Four checks before your account exists{% endblock %}
+{% block rail_title %}Three checks before your account exists{% endblock %}
 {% block rail_intro %}Each one lights up as you pass it. Nothing is saved until the email code is confirmed.{% endblock %}
 {% block rail %}{% checkpoints "register" current="details" %}{% endblock %}
 {% block auth_top %}<span>Already registered?</span> <a href="{% url 'accounts:login' %}">Sign in</a>{% endblock %}
 {% block content %}
 <h1>Create your account</h1>
-<p class="lede">Pick a username and a strong password. We then email you a 6-digit code to confirm the address.</p>
+<p class="lede">You were invited by an administrator. Pick a username and a strong password for your SecureReg account
+  (not your email password). We then email you a 6-digit code to confirm the address.</p>
 
 {% if form.non_field_errors %}
   <div class="alert alert-error">{% for e in form.non_field_errors %}{{ e }} {% endfor %}</div>
@@ -17,7 +18,12 @@
       data-strength-url="{% url 'password_strength_api' %}">
   {% csrf_token %}
   {% include "accounts/_field.html" with field=form.username %}
-  {% include "accounts/_field.html" with field=form.email %}
+  <div class="field">
+    <label for="id_email">Email address</label>
+    {# Fixed by the invitation. Disabled and has no name, so it is never sent; the server uses the invitation's address. #}
+    <input type="email" id="id_email" class="input-locked" value="{{ email }}" disabled>
+    <small class="help">Set by your invitation and cannot be changed.</small>
+  </div>
 
   {% include "accounts/_password_field.html" with field=form.password1 %}
   <div class="password-tools">
@@ -36,6 +42,5 @@
 {% endblock %}
 {% block scripts %}
 <script src="{% static 'js/strength.js' %}"></script>
-<script src="{% static 'js/captcha.js' %}"></script>
 <script src="{% static 'js/rail.js' %}"></script>
 {% endblock %}

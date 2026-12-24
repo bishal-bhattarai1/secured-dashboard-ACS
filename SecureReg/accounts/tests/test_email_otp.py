@@ -11,10 +11,11 @@ from django.urls import reverse
 from accounts import email_otp
 from monitoring.models import SecurityEvent
 
-from .helpers import STRONG_PASSWORD, bot_fields, emailed_code
+from .helpers import STRONG_PASSWORD, bot_fields, emailed_code, open_invite
 
 User = get_user_model()
-REGISTER = reverse("accounts:register")
+SIGNUP = reverse("accounts:signup")
+LOGIN = reverse("accounts:login")
 VERIFY = reverse("accounts:verify_email")
 RESEND = reverse("accounts:resend_email_code")
 
@@ -24,9 +25,10 @@ class EmailOTPTests(TestCase):
         cache.clear()
 
     def start(self, email="Alice@Example.com"):
-        data = {"username": "alice", "email": email, "password1": STRONG_PASSWORD,
+        open_invite(self.client, email)
+        data = {"username": "alice", "password1": STRONG_PASSWORD,
                 "password2": STRONG_PASSWORD, **bot_fields(self.client)}
-        return self.client.post(REGISTER, data)
+        return self.client.post(SIGNUP, data)
 
     def wrong_code(self):
         good = emailed_code()
@@ -60,7 +62,7 @@ class EmailOTPTests(TestCase):
     def test_correct_code_creates_account(self):
         self.start()
         resp = self.client.post(VERIFY, {"code": emailed_code()})
-        self.assertRedirects(resp, reverse("accounts:login"))
+        self.assertRedirects(resp, LOGIN)
         user = User.objects.get(username="alice")
         self.assertTrue(user.check_password(STRONG_PASSWORD))
         self.assertEqual(user.email, "alice@example.com")
@@ -86,7 +88,7 @@ class EmailOTPTests(TestCase):
         good, bad = emailed_code(), self.wrong_code()
         for _ in range(5):
             resp = self.client.post(VERIFY, {"code": bad})
-        self.assertRedirects(resp, REGISTER)
+        self.assertRedirects(resp, SIGNUP)                    # the invitation itself still works
         self.client.post(VERIFY, {"code": good})              # even the right code is now useless
         self.assertFalse(User.objects.exists())
 
@@ -102,18 +104,18 @@ class EmailOTPTests(TestCase):
         self.start()
         with mock.patch("accounts.email_otp.time.time", return_value=time.time() + 31 * 60):
             resp = self.client.get(VERIFY)
-        self.assertRedirects(resp, REGISTER)
+        self.assertRedirects(resp, SIGNUP)
 
     def test_code_bound_to_session(self):
         self.start()
         code = emailed_code()
         self.client.logout()                                  # new session, e.g. another browser
         resp = self.client.post(VERIFY, {"code": code})
-        self.assertRedirects(resp, REGISTER)
+        self.assertRedirects(resp, LOGIN)
         self.assertFalse(User.objects.exists())
 
     def test_verify_without_signup_redirects(self):
-        self.assertRedirects(self.client.get(VERIFY), REGISTER)
+        self.assertRedirects(self.client.get(VERIFY), LOGIN)
 
     def test_resend_cooldown_then_new_code_replaces_old(self):
         self.start()
@@ -141,13 +143,13 @@ class EmailOTPTests(TestCase):
     def test_cancel(self):
         self.start()
         self.client.post(reverse("accounts:cancel_registration"))
-        self.assertRedirects(self.client.get(VERIFY), REGISTER)
+        self.assertRedirects(self.client.get(VERIFY), SIGNUP)
 
     def test_username_taken_while_pending(self):
         self.start()
         User.objects.create_user("ALICE", "someone@example.com", STRONG_PASSWORD)
         resp = self.client.post(VERIFY, {"code": emailed_code()})
-        self.assertRedirects(resp, REGISTER)
+        self.assertRedirects(resp, SIGNUP)
         self.assertEqual(User.objects.count(), 1)
 
     def test_email_failure_is_reported(self):

@@ -82,6 +82,17 @@ DEBUG = env_bool("DEBUG", False)
 # (e.g. poisoned password-reset links, cache poisoning).
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
 
+# SECURITY: DEBUG pages list every URL of the site and show tracebacks. They are
+# acceptable only while the site can be reached from this machine alone. As
+# soon as ALLOWED_HOSTS lets other machines in (a network IP or a domain),
+# DEBUG is forced off, even if .env says DEBUG=True.
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
+if DEBUG and not set(ALLOWED_HOSTS) <= _LOCAL_HOSTS:
+    import warnings
+    warnings.warn("DEBUG forced off: ALLOWED_HOSTS includes non-local hosts "
+                  f"({', '.join(sorted(set(ALLOWED_HOSTS) - _LOCAL_HOSTS))}).", stacklevel=1)
+    DEBUG = False
+
 # HTTPS-only features. Off for local `runserver` (plain HTTP), on in production.
 USE_HTTPS = env_bool("USE_HTTPS", False)
 
@@ -204,7 +215,7 @@ COMMON_PASSWORDS_FILE = BASE_DIR / "data" / "common_passwords.txt"
 HIBP_CHECK_ENABLED = env_bool("HIBP_CHECK_ENABLED", False)   # Have I Been Pwned k-anonymity check (needs internet)
 
 # These run on EVERY password set through Django: registration
-# (RegistrationForm.clean -> validate_password), password change
+# (InviteSignupForm.clean -> validate_password), password change
 # (PasswordChangeForm), the admin and `createsuperuser`. The browser meter
 # is only a preview - the server always re-validates here.
 AUTH_PASSWORD_VALIDATORS = [
@@ -254,7 +265,9 @@ if DEMO_MODE:
 # (max requests, window seconds) per client IP, per action.
 RATE_LIMITS = {
     "login": (10, 60),
-    "register": (5, 60),
+    "register": (5, 60),           # the invitation sign-up form
+    "invite_link": (20, 60),       # opening invitation links
+    "send_invite": (10, 60),       # admin sending invitations
     "verify_2fa": (5, 60),
     "verify_email": (10, 60),
     "resend_otp": (3, 60),
@@ -294,7 +307,6 @@ CAPTCHA_SLIDER_TOLERANCE = 6          # px either side of the gap
 CAPTCHA_SLIDER_MIN_DRAG_MS = 250      # faster than this is not a human drag
 CAPTCHA_SLIDER_MIN_MOVES = 5          # pointer-move events during the drag
 CAPTCHA_FONT = BASE_DIR / "static" / "fonts" / "DejaVuSans-Bold.ttf"
-CAPTCHA_LOGIN_AFTER_FAILURES = 3      # login shows a CAPTCHA after 3 failed logins from the same IP
 FORM_MIN_FILL_SECONDS = 3             # bots submit forms faster than any human
 
 
@@ -307,6 +319,9 @@ EMAIL_OTP_MAX_ATTEMPTS = 5                  # wrong codes before the sign-up is 
 EMAIL_OTP_RESEND_COOLDOWN_SECONDS = 60      # wait between "Send a new code"
 EMAIL_OTP_MAX_RESENDS = 3                   # stops the form being used to spam a mailbox
 PENDING_REGISTRATION_TTL_SECONDS = 30 * 60  # unverified sign-ups are forgotten after 30 min
+
+# Sign-up is by admin invitation only (accounts.models.Invitation).
+INVITE_TTL_HOURS = 48                       # an invitation link works for 2 days, once
 
 # Outgoing email. With EMAIL_HOST_USER + EMAIL_HOST_PASSWORD in .env, mail is
 # sent through Gmail's SMTP server (STARTTLS on port 587). The password must
@@ -413,6 +428,9 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # --------------------------------------------------------------------------
 LOG_DIR = BASE_DIR / "logs"
 LOG_DIR.mkdir(exist_ok=True)
+
+# Security events older than this are removed by `python manage.py prune_events` (critical ones kept).
+EVENT_RETENTION_DAYS = 180
 
 LOGGING = {
     "version": 1,

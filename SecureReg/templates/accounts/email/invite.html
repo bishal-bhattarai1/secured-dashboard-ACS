@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:24px;background:#f4f6fa;font-family:Arial,Helvetica,sans-serif;color:#1f2937;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+    <tr><td align="center">
+      <table role="presentation" width="480" cellpadding="0" cellspacing="0"
+             style="max-width:480px;background:#ffffff;border-radius:10px;padding:28px;">
+        <tr><td>
+          <h1 style="margin:0 0 12px;font-size:20px;color:#1e3a8a;">You're invited to SecureReg</h1>
+          <p style="margin:0 0 16px;">Hello,</p>
+          <p style="margin:0 0 20px;">{{ invited_by }} has invited you to create a SecureReg account.</p>
+          <p style="margin:0 0 20px;"><a href="{{ link }}"
+             style="display:inline-block;background:#1e3a8a;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:6px;font-weight:bold;">Create my account</a></p>
+          <p style="margin:0 0 16px;font-size:13px;">Or copy this link into your browser:<br>
+             <span style="word-break:break-all;color:#1e3a8a;">{{ link }}</span></p>
+          <p style="margin:0 0 16px;">The link works once and expires in {{ hours }} hours. After you choose a password
+             we will email you a 6-digit code to confirm this address.</p>
+          <p style="margin:0;font-size:13px;color:#6b7280;">SecureReg will never ask for your email password. If you were not
+             expecting this invitation, ignore this email: no account is created unless you use the link.</p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>

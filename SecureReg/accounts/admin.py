@@ -4,20 +4,21 @@ accounts/admin.py - user management in the Django admin.
 SECURITY:
 - Secrets (TOTP secret, encrypted email, blind index, password hash) are
   read-only or hidden, so an administrator cannot view or overwrite them.
-- Email is edited through a normal form field; the model's `email` property
-  encrypts it and updates the blind index on save.
+- Email is shown (decrypted) but is READ-ONLY: it is fixed by the
+  invitation the account was created from (see User.email).
 """
 from django import forms
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
 from django.contrib.auth.forms import UserChangeForm
 
-from . import crypto
 from .models import BackupCode, PasswordHistory, User
 
 
 class SecureUserChangeForm(UserChangeForm):
-    email = forms.EmailField(required=False, max_length=254)
+    # disabled=True: Django ignores any submitted value and keeps the initial one,
+    # so even a hand-crafted POST cannot change the email.
+    email = forms.EmailField(required=False, disabled=True, help_text="Set by the invitation. Cannot be changed.")
 
     class Meta(UserChangeForm.Meta):
         model = User
@@ -27,17 +28,6 @@ class SecureUserChangeForm(UserChangeForm):
         super().__init__(*args, **kwargs)
         if self.instance and self.instance.pk:
             self.fields["email"].initial = self.instance.email   # decrypted for display
-
-    def clean_email(self):
-        email = self.cleaned_data["email"]
-        others = User.objects.exclude(pk=self.instance.pk)
-        if email and others.filter(email_index=crypto.blind_index(email)).exists():
-            raise forms.ValidationError("Another account already uses this email address.")
-        return email
-
-    def save(self, commit=True):
-        self.instance.email = self.cleaned_data.get("email", "")
-        return super().save(commit)
 
 
 @admin.register(User)

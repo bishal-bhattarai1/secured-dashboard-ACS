@@ -1,8 +1,8 @@
 {% extends "layouts/auth.html" %}
 {% load static checkpoint_tags %}
 {% block title %}Verify your email{% endblock %}
-{% block rail_title %}Four checks before your account exists{% endblock %}
-{% block rail_intro %}Three passed. Confirm your email and your account is created.{% endblock %}
+{% block rail_title %}Three checks before your account exists{% endblock %}
+{% block rail_intro %}Two passed. Confirm your email and your account is created.{% endblock %}
 {% block rail %}{% checkpoints "register" current="email" %}{% endblock %}
 {% block auth_top %}<span>Already registered?</span> <a href="{% url 'accounts:login' %}">Sign in</a>{% endblock %}
 {% block content %}
@@ -23,7 +23,7 @@
   {% csrf_token %}
   {% include "accounts/_field.html" with field=form.code %}
   <p class="muted small">{{ attempts_left }} attempt{{ attempts_left|pluralize }} left.</p>
-  <button type="submit" class="btn btn-block">Verify and create account</button>
+  <button type="submit" class="btn btn-block">Verify and create my account</button>
 </form>
 
 <div class="otp-actions">
@@ -39,7 +39,7 @@
   {% endif %}
   <form method="post" action="{% url 'accounts:cancel_registration' %}">
     {% csrf_token %}
-    <button type="submit" class="btn-link">Wrong email? Start again</button>
+    <button type="submit" class="btn-link">Change username or password</button>
   </form>
 </div>
 {% endblock %}

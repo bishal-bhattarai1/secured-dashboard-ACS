@@ -8,6 +8,7 @@
   <link rel="preload" href="{% static 'fonts/plex/ibm-plex-sans-400.woff2' %}" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="{% static 'fonts/plex/ibm-plex-sans-condensed-600.woff2' %}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{% static 'css/style.css' %}">
+  {% block extra_head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
   <a class="skip-link" href="#main">Skip to content</a>
@@ -27,7 +28,6 @@
         </form>
       {% else %}
         <a href="{% url 'accounts:login' %}">Sign in</a>
-        <a href="{% url 'accounts:register' %}">Create account</a>
       {% endif %}
     </nav>
   </header>

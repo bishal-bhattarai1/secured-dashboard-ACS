@@ -1,0 +1,14 @@
+{% autoescape off %}Hello,
+
+{{ invited_by }} has invited you to create a SecureReg account.
+
+Open this link to choose your username and password:
+
+    {{ link }}
+
+The link works once and expires in {{ hours }} hours. After you choose a
+password we will email you a 6-digit code to confirm this address.
+
+SecureReg will never ask for your email password. If you were not expecting
+this invitation, ignore this email: no account is created unless you use the link.
+{% endautoescape %}

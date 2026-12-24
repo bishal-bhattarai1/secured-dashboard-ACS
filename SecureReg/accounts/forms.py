@@ -1,5 +1,5 @@
 """
-accounts/forms.py - registration, login and 2FA forms.
+accounts/forms.py - invitation sign-up, login and 2FA forms.
 
 SECURITY: ALL validation happens here, on the server. The JavaScript in
 static/js only improves usability; an attacker can skip it entirely with
@@ -21,14 +21,18 @@ User = get_user_model()
 PASSWORD_WIDGET_ATTRS = {"class": "password-input", "maxlength": settings.PASSWORD_MAX_LENGTH}
 
 
-class RegistrationForm(BotProtectionMixin):
+class InviteSignupForm(BotProtectionMixin):
+    """
+    Sign-up from an admin's invitation link. The invitee picks a username and
+    a password; the email address is NOT a field: it is fixed by the
+    invitation, so nobody can swap in an address the admin did not approve.
+    """
     username = forms.CharField(
         min_length=3, max_length=30,
         validators=[username_validator],
         widget=forms.TextInput(attrs={"autocomplete": "username", "autofocus": True,
                                       "pattern": "[A-Za-z0-9_.\\-]{3,30}", "spellcheck": "false"}),
         help_text="3-30 characters: letters, digits and _ . -")
-    email = forms.EmailField(max_length=254, widget=forms.EmailInput(attrs={"autocomplete": "email"}))
     password1 = forms.CharField(
         label="Password", strip=False,   # SECURITY: never alter what the user typed; spaces are valid
         widget=forms.PasswordInput(attrs={**PASSWORD_WIDGET_ATTRS, "autocomplete": "new-password", "id": "id_password1"}))
@@ -36,7 +40,15 @@ class RegistrationForm(BotProtectionMixin):
         label="Confirm password", strip=False,
         widget=forms.PasswordInput(attrs={**PASSWORD_WIDGET_ATTRS, "autocomplete": "new-password", "id": "id_password2"}))
 
-    field_order = ["username", "email", "password1", "password2", "captcha", "website", "form_ts"]
+    field_order = ["username", "password1", "password2", "website", "form_ts"]
+    # No CAPTCHA on this page: only someone holding the single-use invitation
+    # link gets here, and the emailed code proves the mailbox. The invisible
+    # bot checks (hidden honeypot field, minimum fill time) still run.
+    require_captcha = False
+
+    def __init__(self, *args, email, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.email = email
 
     def clean_username(self):
         username = self.cleaned_data["username"].strip()
@@ -49,17 +61,13 @@ class RegistrationForm(BotProtectionMixin):
             raise forms.ValidationError("This username is not available.")
         return username
 
-    def clean_email(self):
-        # SECURITY: normalise to lowercase so the same mailbox cannot register twice.
-        email = self.cleaned_data["email"].strip().lower()
-        if User.objects.email_exists(email):   # via the blind index (email is encrypted)
-            raise forms.ValidationError("An account with this email address already exists.")
-        return email
-
     def clean(self):
         # Anti-bot checks FIRST, before any expensive work.
         self.clean_bot_protection()
         cleaned = super().clean()
+        cleaned["email"] = self.email
+        if User.objects.email_exists(self.email):   # via the blind index (email is encrypted)
+            raise forms.ValidationError("An account with this email address already exists. Sign in instead.")
         p1, p2 = cleaned.get("password1"), cleaned.get("password2")
         if p1 and p2 and p1 != p2:
             self.add_error("password2", "The two passwords do not match.")
@@ -67,21 +75,12 @@ class RegistrationForm(BotProtectionMixin):
             # Runs EVERY validator in settings.AUTH_PASSWORD_VALIDATORS (Django's
             # built-ins + ours), with an unsaved user so similarity to the
             # username/email is also checked.
-            temp_user = User(username=cleaned.get("username", ""), email=cleaned.get("email", ""))
+            temp_user = User(username=cleaned.get("username", ""), email=self.email)
             try:
                 password_validation.validate_password(p1, temp_user)
             except forms.ValidationError as exc:
                 self.add_error("password1", exc)
         return cleaned
-
-    def save(self):
-        """Create the account at once. Sign-up uses email verification instead
-        (accounts/email_otp.py + create_verified_user), so this is for scripts/tests."""
-        user = User(username=self.cleaned_data["username"], email=self.cleaned_data["email"])
-        user.set_password(self.cleaned_data["password1"])   # hashed by PepperedArgon2PasswordHasher
-        user.save()
-        PasswordHistory.record(user, settings.PASSWORD_HISTORY_COUNT)
-        return user
 
 
 def create_verified_user(pending):
@@ -124,9 +123,11 @@ class LoginForm(BotProtectionMixin):
     # which usernames exist (user enumeration).
     GENERIC_ERROR = "Invalid username or password. Accounts are temporarily locked after repeated failures."
 
-    def __init__(self, *args, require_captcha=False, **kwargs):
+    # SECURITY: CAPTCHA on EVERY sign-in, so password guessing cannot be automated.
+    require_captcha = True
+
+    def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.require_captcha = require_captcha
         self.user = None
 
     def clean(self):

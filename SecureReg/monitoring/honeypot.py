@@ -50,12 +50,15 @@ def path_problem(path):
 
 
 def match_trap(request, config):
+    """The trap that `request` falls into (the path itself or one of its parent folders), or None."""
     if not config.fake_admin_enabled:
         return None
-    p = request.path_info.strip("/").lower()
-    for trap in config.paths():
-        if p == trap or p.startswith(trap + "/"):
-            return trap
+    traps = config.trap_set()
+    parts = request.path_info.strip("/").lower().split("/")
+    for depth in range(1, len(parts) + 1):        # /wp-admin/x/y -> "wp-admin", "wp-admin/x", ...
+        candidate = "/".join(parts[:depth])
+        if candidate in traps:
+            return candidate
     return None
 
 
@@ -65,13 +68,12 @@ def _admin_test(request):
 
 
 @csrf_protect
-def _trap_login(request):
+def _trap_login(request, admin_test):
     error = False
     if request.method == "POST":
         error = True
         log_event(request, "honeypot_trap_login", severity="critical",
-                  username=request.POST.get("username", "")[:150],
-                  admin_test="yes" if _admin_test(request) else "no")
+                  username=request.POST.get("username", "")[:150], admin_test=admin_test)
     return render(request, "monitoring/trap_login.html", {"error": error})
 
 
@@ -86,6 +88,7 @@ class HoneypotMiddleware:
         trap = match_trap(request, config)
         if trap is None:
             return self.get_response(request)
+        admin_test = "yes" if _admin_test(request) else "no"
         log_event(request, "honeypot_trap_visit", severity="warning", trap=trap, method=request.method,
-                  admin_test="yes" if _admin_test(request) else "no")
-        return _trap_login(request)
+                  admin_test=admin_test)
+        return _trap_login(request, admin_test)

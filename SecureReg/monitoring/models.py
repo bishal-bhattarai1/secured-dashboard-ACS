@@ -1,6 +1,7 @@
 """
 monitoring/models.py - persistent security audit trail and IP block-list.
 """
+from django.core.cache import cache
 from django.db import models
 from django.utils import timezone
 
@@ -25,7 +26,13 @@ class SecurityEvent(models.Model):
     details = models.JSONField(default=dict, blank=True)
 
     class Meta:
-        ordering = ["-timestamp"]
+        ordering = ["-timestamp", "-id"]   # id breaks ties, so paging never repeats or skips a row
+        indexes = [
+            # "events of this type, newest first": All events filter, 24-hour counters, honeypot page
+            models.Index(fields=["event_type", "-timestamp"], name="event_type_time_idx"),
+            # IDS rules run after EVERY event: "this type, from this IP, in the last N minutes"
+            models.Index(fields=["event_type", "ip_address", "timestamp"], name="event_type_ip_time_idx"),
+        ]
 
     def __str__(self):
         return f"{self.timestamp:%Y-%m-%d %H:%M:%S} {self.event_type} {self.username} {self.ip_address}"
@@ -74,10 +81,32 @@ class HoneypotConfig(models.Model):
     def __str__(self):
         return "Honeypot settings"
 
+    CACHE_KEY = "honeypot_config"
+    CACHE_SECONDS = 300   # safety net only: every save/delete clears the cached copy at once
+
     @classmethod
     def load(cls):
-        obj, _ = cls.objects.get_or_create(pk=1)
+        """The settings row. The honeypot middleware runs on EVERY request, so the row is cached
+        instead of costing a database query per page view."""
+        obj = cache.get(cls.CACHE_KEY)
+        if obj is None:
+            obj, _ = cls.objects.get_or_create(pk=1)
+            cache.set(cls.CACHE_KEY, obj, cls.CACHE_SECONDS)
         return obj
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        cache.delete(self.CACHE_KEY)
+
+    def delete(self, *args, **kwargs):
+        cache.delete(self.CACHE_KEY)
+        return super().delete(*args, **kwargs)
 
     def paths(self):
         return [p.strip().strip("/").lower() for p in self.trap_paths.splitlines() if p.strip().strip("/")]
+
+    def trap_set(self):
+        """Trap paths as a set, parsed once per cached copy (used by the per-request matcher)."""
+        if getattr(self, "_trap_set", None) is None:
+            self._trap_set = frozenset(self.paths())
+        return self._trap_set

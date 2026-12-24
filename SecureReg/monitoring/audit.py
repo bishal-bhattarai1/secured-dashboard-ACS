@@ -11,6 +11,7 @@ and session ids must never be logged; `_REDACT` is a safety net in case a
 developer passes one by mistake.
 """
 import logging
+import re
 
 from .models import SecurityEvent
 from .utils import get_client_ip, sanitize_for_log
@@ -19,6 +20,8 @@ logger = logging.getLogger("security")
 
 _REDACT = {"password", "password1", "password2", "new_password1", "new_password2", "old_password",
            "code", "token", "otp", "captcha_answer", "secret", "csrfmiddlewaretoken"}
+# Invitation links carry a secret token in the path (/accounts/invite/<token>/).
+_TOKEN_PATH = re.compile(r"^(/accounts/invite/)[^/]+")
 _LEVELS = {"info": logging.INFO, "warning": logging.WARNING, "critical": logging.CRITICAL}
 
 
@@ -29,7 +32,7 @@ def log_event(request, event_type, username="", severity="info", **details):
     }
     ip = get_client_ip(request)
     ua = sanitize_for_log(request.META.get("HTTP_USER_AGENT", ""), 256) if request is not None else ""
-    path = sanitize_for_log(request.path, 256) if request is not None else ""
+    path = sanitize_for_log(_TOKEN_PATH.sub(r"\1[REDACTED]", request.path), 256) if request is not None else ""
     username = sanitize_for_log(username, 150)
 
     event = SecurityEvent.objects.create(

@@ -34,7 +34,6 @@
         var match = $("password-match");
         return !!(strong && strong.classList.contains("ok") && match && match.classList.contains("ok"));
       },
-      human: humanDone,
       email: function () { return false; }       // happens on the next page
     },
     login: {

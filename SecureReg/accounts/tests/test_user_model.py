@@ -39,7 +39,6 @@ class UserModelTests(TestCase):
 
     def test_lookup_by_email(self):
         User.objects.create_user("alice", "alice@example.com", STRONG_PASSWORD)
-        self.assertEqual(User.objects.get_by_email(" ALICE@example.com").username, "alice")
         self.assertTrue(User.objects.email_exists("alice@EXAMPLE.com"))
 
     def test_roles(self):
@@ -60,7 +59,7 @@ class UserModelTests(TestCase):
 
 
 class AdminFormTests(TestCase):
-    def test_admin_can_view_and_change_encrypted_email(self):
+    def test_admin_sees_email_but_cannot_change_it(self):
         from django.conf import settings
         root = User.objects.create_superuser("root", "root@example.com", STRONG_PASSWORD)
         user = User.objects.create_user("alice", "alice@example.com", STRONG_PASSWORD)
@@ -71,6 +70,19 @@ class AdminFormTests(TestCase):
         data = {"username": "alice", "email": "New@Example.com", "role": "user", "is_active": "on",
                 "first_name": "", "last_name": "", "locked_until_0": "", "locked_until_1": "",
                 "date_joined_0": "2026-01-01", "date_joined_1": "00:00:00"}
-        self.client.post(url, data)
+        resp = self.client.post(url, data)
+        self.assertEqual(resp.status_code, 302)                # the rest of the form still saves
         user.refresh_from_db()
-        self.assertEqual(user.email, "new@example.com")
+        self.assertEqual(user.email, "alice@example.com")        # posted email ignored
+
+
+class EmailImmutableTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("dana", "dana@example.com", "Tr4vel-Kettle-Orbit-91!")
+
+    def test_model_refuses_email_change(self):
+        with self.assertRaises(ValueError):
+            self.user.email = "other@example.com"
+        self.user.email = "DANA@example.com"          # same address (normalised) is fine
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, "dana@example.com")

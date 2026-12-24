@@ -1,5 +1,5 @@
 """
-accounts/views.py - registration, login (+2FA), logout, dashboard,
+accounts/views.py - sign-up by invitation, login (+2FA), logout, dashboard,
 password change and 2FA management.
 """
 import json
@@ -10,22 +10,23 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model, login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
-from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
+from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
-from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from captcha import service as captcha_service
 from monitoring.audit import log_event
+from monitoring.ids import ADMIN_ONLY_EVENTS
 from monitoring.models import SecurityEvent
 from monitoring.utils import get_client_ip
 
-from . import crypto, email_otp, totp
-from .forms import (Disable2FAForm, EmailCodeForm, LoginForm, RegistrationForm, SecurePasswordChangeForm,
+from . import crypto, email_otp, invites, totp
+from .forms import (Disable2FAForm, EmailCodeForm, InviteSignupForm, LoginForm, SecurePasswordChangeForm,
                     TOTPCodeForm, create_verified_user)
-from .models import BackupCode, PasswordHistory
+from .models import BackupCode, Invitation, PasswordHistory
 from .password_strength import estimate_strength, load_wordlist
 from .ratelimit import rate_limit
 
@@ -62,25 +63,62 @@ def _complete_login(request, user, method):
     user.last_login_ip = get_client_ip(request)
     user.save(update_fields=["last_login_ip"])
     request.session["last_activity"] = int(time.time())
-    cache.delete(f"login_failures:{get_client_ip(request)}")
     log_event(request, "login_success", username=user.username, method=method)
 
 
-# --------------------------------------------------------------- register
+# ------------------------------------------------- sign-up by invitation
+def _back_to_signup(request):
+    """Where to send someone whose sign-up step failed: their invitation's form, or sign-in."""
+    if invites.current(request.session) is not None:
+        return redirect("accounts:signup")
+    return redirect("accounts:login")
+
+
+@require_GET
+@rate_limit("invite_link")
+def invite_link(request, token):
+    """The link in the invitation email. Keeps the token in the session and drops it from the URL."""
+    if request.user.is_authenticated:
+        messages.info(request, "You are already signed in. Sign out first to use an invitation.")
+        return redirect("accounts:dashboard")
+    invitation = Invitation.from_token(token)
+    if invitation is None:
+        log_event(request, "invite_invalid", severity="warning")
+        messages.error(request, "This invitation link is not valid. It may have expired, been used already or "
+                                "been replaced by a newer one. Ask the administrator to send a new invitation.")
+        return redirect("accounts:login")
+    email_otp.clear(request.session)
+    invites.remember(request.session, token)
+    log_event(request, "invite_opened", invite=invitation.pk)
+    # Not a redirect: the click comes from the mail site, so it is a cross-site request and the
+    # browser withholds the SameSite=Strict session cookie for the whole redirect chain. This page
+    # is on our own site, so its move on to the sign-up form is same-site and the cookie is sent.
+    return render(request, "accounts/invite_continue.html", {"email": invitation.email})
+
+
 @require_http_methods(["GET", "POST"])
 @rate_limit("register", methods=("POST",))
-def register(request):
+def signup(request):
+    """Step 1 of sign-up: pick a username and password for the invited email."""
     if request.user.is_authenticated:
+        messages.info(request, "You are signed in already. To use an invitation, sign out first or open the "
+                               "link in a private window.")
         return redirect("accounts:dashboard")
+    invitation = invites.current(request.session)
+    if invitation is None:
+        messages.error(request, "Accounts are created by invitation only. Open the link in your invitation "
+                                "email, or ask the administrator to invite you.")
+        return redirect("accounts:login")
+    email = invitation.email
     kind = _captcha_kind(request)
+    form = InviteSignupForm(request.POST or None, request=request, captcha_kind=kind, email=email)
     if request.method == "POST":
-        form = RegistrationForm(request.POST, request=request, captcha_kind=kind)
         if form.is_valid():
             # No account yet: it is created only after the emailed code is
             # entered (accounts/email_otp.py), proving the address is theirs.
             data = form.cleaned_data
-            code = email_otp.start(request.session, data["username"], data["email"], data["password1"])
-            sent = email_otp.send_code_email(data["email"], data["username"], code)
+            code = email_otp.start(request.session, data["username"], email, data["password1"], invitation.pk)
+            sent = email_otp.send_code_email(email, data["username"], code)
             log_event(request, "registration_otp_sent" if sent else "registration_otp_send_failed",
                       username=data["username"], severity="info" if sent else "warning")
             if not sent:
@@ -89,9 +127,7 @@ def register(request):
         # Log the failure with field NAMES only - never the submitted values.
         log_event(request, "registration_failed", username=request.POST.get("username", ""),
                   fields=",".join(sorted(form.errors.keys())))
-    else:
-        form = RegistrationForm(request=request, captcha_kind=kind)
-    return render(request, "accounts/register.html", {"form": form, "captcha_kind": kind})
+    return render(request, "accounts/signup.html", {"form": form, "captcha_kind": kind, "email": email})
 
 
 OTP_ERRORS = {
@@ -103,13 +139,13 @@ OTP_ERRORS = {
 @require_http_methods(["GET", "POST"])
 @rate_limit("verify_email", methods=("POST",))
 def verify_email(request):
-    """Step 2 of sign-up: enter the 6-digit code that was emailed."""
+    """Step 2 of sign-up: enter the 6-digit code that was emailed. Success creates the account."""
     if request.user.is_authenticated:
         return redirect("accounts:dashboard")
     pending = email_otp.load(request.session)
     if pending is None:
         messages.error(request, "Your sign-up has expired or was not started. Please fill in the form again.")
-        return redirect("accounts:register")
+        return _back_to_signup(request)
 
     form = EmailCodeForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
@@ -117,23 +153,37 @@ def verify_email(request):
         if verified:
             try:
                 with transaction.atomic():
+                    # The admin may have revoked the invitation while the code was pending.
+                    invitation = Invitation.objects.select_for_update().filter(pk=verified["invite_id"]).first()
+                    if invitation is None or not invitation.is_usable():
+                        invites.forget(request.session)
+                        log_event(request, "registration_failed", username=verified["username"], fields="invite")
+                        messages.error(request, "Your invitation is no longer valid. Ask the administrator for a "
+                                                "new one.")
+                        return redirect("accounts:login")
                     user = create_verified_user(verified)
+                    invitation.used_at = timezone.now()
+                    invitation.used_by = user.username
+                    invitation.save(update_fields=["used_at", "used_by"])
             except IntegrityError:
                 # Someone else took the username/email while this code was pending.
                 log_event(request, "registration_failed", username=verified["username"], fields="race")
                 messages.error(request, "That username or email was registered by someone else meanwhile. "
                                         "Please choose another.")
-                return redirect("accounts:register")
+                return _back_to_signup(request)
+            invites.forget(request.session)
             log_event(request, "email_verified", username=user.username)
-            log_event(request, "registration_success", username=user.username)
-            messages.success(request, "Email verified and account created. Please sign in.")
+            log_event(request, "registration_success", username=user.username, invite=invitation.pk)
+            # No automatic sign-in: the person signs in normally (password + CAPTCHA).
+            messages.success(request, "Email verified and your account is ready. Sign in with your username "
+                                      "and password.")
             return redirect("accounts:login")
 
         log_event(request, "email_otp_failed", username=pending["username"], severity="warning", reason=reason)
         if reason in ("too_many_attempts", "expired"):
             messages.error(request, "Too many incorrect codes. For your security the sign-up was cancelled - "
                                     "please start again.")
-            return redirect("accounts:register")
+            return _back_to_signup(request)
         form.add_error("code", OTP_ERRORS[reason])
         pending = email_otp.load(request.session)
 
@@ -155,7 +205,7 @@ def resend_email_code(request):
     pending = email_otp.load(request.session)
     if pending is None:
         messages.error(request, "Your sign-up has expired. Please fill in the form again.")
-        return redirect("accounts:register")
+        return _back_to_signup(request)
     code, reason = email_otp.resend(request.session)
     if code is None:
         if reason == "too_many":
@@ -177,9 +227,10 @@ def resend_email_code(request):
 
 @require_POST
 def cancel_registration(request):
+    """Back to the sign-up form (e.g. to pick another username). The invitation stays usable."""
     email_otp.clear(request.session)
-    messages.info(request, "Sign-up cancelled.")
-    return redirect("accounts:register")
+    messages.info(request, "Sign-up restarted. Choose your username and password again.")
+    return _back_to_signup(request)
 
 
 # ------------------------------------------------------------------ login
@@ -189,13 +240,8 @@ def login_view(request):
     if request.user.is_authenticated:
         return redirect("accounts:dashboard")
     kind = _captcha_kind(request)
-    fail_key = f"login_failures:{get_client_ip(request)}"
-    # SECURITY: CAPTCHA only after a few failures - no friction for normal
-    # users, but automated guessing quickly hits a challenge.
-    require_captcha = cache.get(fail_key, 0) >= settings.CAPTCHA_LOGIN_AFTER_FAILURES
-
     if request.method == "POST":
-        form = LoginForm(request.POST, request=request, captcha_kind=kind, require_captcha=require_captcha)
+        form = LoginForm(request.POST, request=request, captcha_kind=kind)
         if form.is_valid():
             user = form.user
             if user.totp_enabled:
@@ -208,12 +254,8 @@ def login_view(request):
                 return redirect("accounts:verify_2fa")
             _complete_login(request, user, method="password")
             return redirect(_safe_next(request))
-        cache.set(fail_key, cache.get(fail_key, 0) + 1, timeout=3600)
-        if not form.require_captcha and cache.get(fail_key, 0) >= settings.CAPTCHA_LOGIN_AFTER_FAILURES:
-            # Re-render with a CAPTCHA from now on.
-            form.require_captcha = True
     else:
-        form = LoginForm(request=request, captcha_kind=kind, require_captcha=require_captcha)
+        form = LoginForm(request=request, captcha_kind=kind)
     return render(request, "accounts/login.html", {"form": form, "captcha_kind": kind,
                                                    "next": request.GET.get("next", "")})
 
@@ -283,7 +325,11 @@ def logout_view(request):
 @login_required
 def dashboard(request):
     # Showing recent account activity lets users notice logins they did not make.
-    activity = SecurityEvent.objects.filter(username__iexact=request.user.username)[:12]
+    # SECURITY: honeypot and IDS records are for admins only. An attacker typing
+    # this username into a decoy login is logged under the username, but the
+    # user must not see trap details (and so cannot learn how the traps work).
+    activity = (SecurityEvent.objects.filter(username__iexact=request.user.username)
+                .exclude(event_type__in=ADMIN_ONLY_EVENTS)[:12])
     return render(request, "accounts/dashboard.html", {
         "activity": activity,
         "backup_codes_left": request.user.backup_codes.filter(used_at__isnull=True).count(),

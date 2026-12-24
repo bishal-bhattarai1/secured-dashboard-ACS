@@ -1,8 +1,8 @@
 """
 accounts/email_otp.py - email verification with a one-time code (OTP) at sign-up.
 
-FLOW
-1. The registration form is validated as usual (CAPTCHA, password policy...).
+FLOW (see accounts/invites.py for the invitation step before this)
+1. The sign-up form is validated as usual (CAPTCHA, password policy...).
 2. NO account is created yet. The validated details are kept in the
    server-side session as a "pending registration", ENCRYPTED with Fernet:
    username, email and the Argon2id HASH of the password (never the password
@@ -109,11 +109,12 @@ def _new_code(pending):
 
 
 # ------------------------------------------------------------------ public
-def start(session, username, email, raw_password):
+def start(session, username, email, raw_password, invite_id):
     """Begin a pending registration and return the first code to email."""
     pending = {
         "username": username,
         "email": email,
+        "invite_id": invite_id,   # re-checked when the code is entered (it may be revoked meanwhile)
         # Hashed NOW with the normal peppered Argon2id hasher; the plaintext
         # password is not kept anywhere after this request.
         "password_hash": make_password(raw_password),
@@ -174,11 +175,6 @@ def verify(session, code):
         return None, "too_many_attempts"
     _store(session, pending)
     return None, "wrong"
-
-
-def attempts_left(session):
-    pending = load(session)
-    return 0 if pending is None else settings.EMAIL_OTP_MAX_ATTEMPTS - pending["attempts"]
 
 
 def send_code_email(email, username, code):

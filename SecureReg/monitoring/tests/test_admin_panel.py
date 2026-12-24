@@ -11,7 +11,7 @@ from monitoring.models import BlockedIP, HoneypotConfig, SecurityEvent
 User = get_user_model()
 PWD = "Tr4vel-Kettle-Orbit-91!"
 ADMIN_PAGES = ["monitoring:dashboard", "monitoring:users", "monitoring:events", "monitoring:honeypot",
-               "monitoring:stats_api"]
+               "monitoring:stats_api", "monitoring:invitations"]
 
 
 class RBACTests(TestCase):
@@ -231,11 +231,12 @@ class HoneypotTests(TestCase):
         self.assertFalse(BlockedIP.objects.exists())
 
     def test_form_trap_can_be_switched_off(self):
-        from accounts.tests.helpers import STRONG_PASSWORD, bot_fields
+        from accounts.tests.helpers import STRONG_PASSWORD, bot_fields, open_invite
         HoneypotConfig.objects.update_or_create(pk=1, defaults={"form_trap_enabled": False})
-        data = {"username": "alice", "email": "a@example.com", "password1": STRONG_PASSWORD,
+        open_invite(self.client, "a@example.com")
+        data = {"username": "alice", "password1": STRONG_PASSWORD,
                 "password2": STRONG_PASSWORD, **bot_fields(self.client), "website": "spam"}
-        resp = self.client.post(reverse("accounts:register"), data)
+        resp = self.client.post(reverse("accounts:signup"), data)
         self.assertRedirects(resp, reverse("accounts:verify_email"), fetch_redirect_response=False)
         self.assertFalse(BlockedIP.objects.exists())
 
@@ -267,6 +268,51 @@ class HoneypotTests(TestCase):
         self.trap_login()
         b = BlockedIP.objects.get()
         self.assertAlmostEqual((b.blocked_until - b.blocked_at).total_seconds(), 300, delta=5)
+
+    def test_settings_are_cached_and_refreshed_on_save(self):
+        HoneypotConfig.load()
+        with self.assertNumQueries(0):                              # no DB hit per request
+            HoneypotConfig.load()
+        cfg = HoneypotConfig.load()
+        cfg.fake_admin_enabled = False
+        cfg.save()                                                   # clears the cached copy
+        self.assertFalse(HoneypotConfig.load().fake_admin_enabled)
+        self.assertEqual(self.client.get("/admin/").status_code, 404)
+
+    def test_trap_matches_sub_paths_only(self):
+        self.assertContains(self.client.get("/wp-admin/setup-config.php"), "Site administration")
+        self.assertEqual(self.client.get("/wp-adminx/").status_code, 404)
+        self.assertIn("no-store", self.client.get("/phpmyadmin/")["Cache-Control"])   # every hit reaches the log
+
+    def test_admin_blocks_trapped_ip_from_list(self):
+        SecurityEvent.objects.create(event_type="honeypot_trap_visit", severity="warning", ip_address="203.0.113.9")
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse("monitoring:honeypot"))
+        self.assertContains(page, 'name="ip" value="203.0.113.9"')               # Block button shown
+        resp = self.client.post(reverse("monitoring:block_ip"), {"ip": "203.0.113.9", "hours": "168"})
+        self.assertRedirects(resp, reverse("monitoring:honeypot"))
+        b = BlockedIP.objects.get(ip_address="203.0.113.9")
+        self.assertAlmostEqual((b.blocked_until - b.blocked_at).total_seconds(), 7 * 86400, delta=5)
+        self.assertTrue(SecurityEvent.objects.filter(event_type="ip_blocked_by_admin", username="boss").exists())
+        self.assertContains(self.client.get(reverse("monitoring:honeypot")), "badge-critical\">blocked")
+        # every page now refuses that address
+        self.assertEqual(self.client.get(reverse("accounts:login"), REMOTE_ADDR="203.0.113.9").status_code, 403)
+
+    def test_manual_block_refuses_own_ip_and_bad_input(self):
+        self.client.force_login(self.admin)
+        url = reverse("monitoring:block_ip")
+        self.client.post(url, {"ip": "127.0.0.1", "hours": "24"})                 # the admin's own address
+        self.client.post(url, {"ip": "not-an-ip", "hours": "24"})
+        self.client.post(url, {"ip": "203.0.113.9", "hours": "99999"})             # not an offered length
+        self.assertFalse(BlockedIP.objects.exists())
+        self.assertEqual(self.client.get(url).status_code, 405)                   # POST only
+
+    def test_only_admins_can_block(self):
+        user = User.objects.create_user("plain", "plain@example.com", PWD)
+        self.client.force_login(user)
+        self.assertEqual(self.client.post(reverse("monitoring:block_ip"),
+                                          {"ip": "203.0.113.9", "hours": "24"}).status_code, 403)
+        self.assertFalse(BlockedIP.objects.exists())
 
     def test_unblock_command(self):
         self.trap_login()
@@ -318,3 +364,22 @@ class LiveFeedTests(TestCase):
         self.client.force_login(self.admin)
         html = self.client.get(reverse("monitoring:dashboard")).content.decode()
         self.assertNotIn("<img src=x", html)
+
+
+class PruneEventsTests(TestCase):
+    def test_prunes_old_events_but_keeps_recent_and_critical(self):
+        from datetime import timedelta
+        from io import StringIO
+
+        from django.utils import timezone
+        old = timezone.now() - timedelta(days=200)
+        SecurityEvent.objects.create(event_type="login_success", timestamp=old)
+        SecurityEvent.objects.create(event_type="honeypot_trap_login", severity="critical", timestamp=old)
+        SecurityEvent.objects.create(event_type="login_success")
+        call_command("prune_events", "--dry-run", stdout=StringIO())
+        self.assertEqual(SecurityEvent.objects.count(), 3)                    # dry run deletes nothing
+        call_command("prune_events", stdout=StringIO())
+        self.assertEqual(sorted(SecurityEvent.objects.values_list("event_type", flat=True)),
+                         ["honeypot_trap_login", "login_success"])           # old info gone, critical kept
+        with self.assertRaises(Exception):
+            call_command("prune_events", "--days", "1", stdout=StringIO())   # refuses to wipe the trail

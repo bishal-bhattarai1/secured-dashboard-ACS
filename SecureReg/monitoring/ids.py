@@ -91,9 +91,10 @@ def analyse_event(event):
     if event.event_type == "login_failed":
         if ip and not is_blocked(ip):
             from_ip = recent.filter(event_type="login_failed", ip_address=ip)
+            failures = from_ip.count()
             # R1 - brute force
-            if from_ip.count() >= settings.IDS_BRUTE_FORCE_THRESHOLD:
-                block_ip(ip, f"Brute force: {from_ip.count()} failed logins in "
+            if failures >= settings.IDS_BRUTE_FORCE_THRESHOLD:
+                block_ip(ip, f"Brute force: {failures} failed logins in "
                              f"{settings.IDS_WINDOW_SECONDS // 60} min")
                 return
             # R2 - credential stuffing
@@ -120,14 +121,19 @@ def analyse_event(event):
 
 
 HONEYPOT_EVENTS = ("honeypot_triggered", "honeypot_trap_login", "honeypot_trap_visit")
+# Security records only admins may see - never shown on a user's own "Recent activity".
+ADMIN_ONLY_EVENTS = HONEYPOT_EVENTS + ("honeypot_settings_changed", "attack_signature", "ids_ip_blocked",
+                                       "ids_distributed_attack", "ip_unblocked",
+                                       "ip_blocked_by_admin", "bot_too_fast",
+                                       "captcha_bot_drag", "unauthorised_dashboard_access")
 
 
 def _honeypot_rule(event, recent):
+    if event.details.get("admin_test") == "yes":   # a signed-in admin testing the trap
+        return
     config = HoneypotConfig.load()
     ip = event.ip_address
     if not config.auto_block_enabled or is_blocked(ip):
-        return
-    if event.details.get("admin_test") == "yes":   # a signed-in admin testing the trap
         return
     seconds = config.block_minutes * 60
     if event.event_type == "honeypot_triggered":

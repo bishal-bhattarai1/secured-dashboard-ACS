@@ -1,0 +1,15 @@
+{% extends "layouts/auth.html" %}
+{% load checkpoint_tags %}
+{% block title %}Invitation accepted{% endblock %}
+{% block extra_head %}
+  {# Same-site hop to the sign-up form so the SameSite=Strict session cookie is sent (see views.invite_link). #}
+  <meta http-equiv="refresh" content="0;url={% url 'accounts:signup' %}">
+{% endblock %}
+{% block rail_title %}Three checks before your account exists{% endblock %}
+{% block rail_intro %}Your invitation is valid. Next, pick a username and password.{% endblock %}
+{% block rail %}{% checkpoints "register" current="details" %}{% endblock %}
+{% block content %}
+<h1>Invitation accepted</h1>
+<p class="lede">Your invitation for <strong>{{ email }}</strong> is valid. Taking you to the registration form…</p>
+<p><a class="btn btn-primary" href="{% url 'accounts:signup' %}">Continue to registration</a></p>
+{% endblock %}

@@ -1,10 +1,17 @@
 """
 accounts/models.py - custom user model, password history and 2FA backup codes.
 
+Sign-up is by INVITATION only: an admin enters an email address, the
+invitee gets a single-use link (Invitation below) and finishes sign-up there.
+
 All database access goes through the Django ORM - no raw SQL anywhere. The
 ORM always sends values as bound parameters, separately from the SQL text,
 so user input can never change the structure of a query (SQL injection).
 """
+import hashlib
+import secrets
+from datetime import timedelta
+
 from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.models import AbstractUser, UserManager
 from django.core.validators import MinLengthValidator, RegexValidator
@@ -32,9 +39,6 @@ class SecureUserManager(UserManager):
 
     def get_by_natural_key(self, username):
         return self.get(username__iexact=username)
-
-    def get_by_email(self, email):
-        return self.get(email_index=crypto.blind_index(email))
 
     def email_exists(self, email):
         return self.filter(email_index=crypto.blind_index(email)).exists()
@@ -115,6 +119,12 @@ class User(AbstractUser):
     @email.setter
     def email(self, value):
         value = crypto.normalise_email(value)
+        # SECURITY: the email is set ONCE (from the admin's invitation) and can
+        # never be changed afterwards. It is the address the invitation and the
+        # sign-up code were proven against, so swapping it would let an account
+        # be moved to a mailbox nobody verified.
+        if self.email_encrypted and value != self.email:
+            raise ValueError("The email address of an account cannot be changed.")
         if value:
             self.email_encrypted = crypto.encrypt(value)
             self.email_index = crypto.blind_index(value)
@@ -204,3 +214,67 @@ class BackupCode(models.Model):
                 bc.save(update_fields=["used_at"])
                 return True
         return False
+
+
+class Invitation(models.Model):
+    """
+    An admin's invitation for ONE email address. The link in the invitation
+    email is the only way to create an account (there is no public sign-up).
+
+    SECURITY
+    - The link holds a random 256-bit token (`secrets`). Only its SHA-256 is
+      stored, so a database leak gives no usable links. (A fast hash is fine
+      here: the token is random, not a guessable password.)
+    - Single use, and it expires after INVITE_TTL_HOURS.
+    - A new invitation for the same address replaces the old one, so only the
+      newest link works. Deleting it (admin "Revoke") kills the link at once.
+    - The email is encrypted at rest, like User.email.
+    """
+    email_encrypted = models.TextField(editable=False)
+    email_index = models.CharField(max_length=64, db_index=True, editable=False)
+    token_hash = models.CharField(max_length=64, unique=True, editable=False)
+    invited_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    used_by = models.CharField(max_length=30, blank=True)   # username of the account created
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    @property
+    def email(self):
+        return crypto.decrypt(self.email_encrypted)
+
+    @staticmethod
+    def hash_token(token):
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    @classmethod
+    def create_for(cls, email, invited_by, hours):
+        """Make a new invitation; returns (invitation, raw_token). The raw token goes ONLY into the email."""
+        email = crypto.normalise_email(email)
+        index = crypto.blind_index(email)
+        cls.objects.filter(email_index=index, used_at__isnull=True).delete()
+        token = secrets.token_urlsafe(32)
+        invitation = cls.objects.create(
+            email_encrypted=crypto.encrypt(email), email_index=index, token_hash=cls.hash_token(token),
+            invited_by=invited_by, expires_at=timezone.now() + timedelta(hours=hours))
+        return invitation, token
+
+    @classmethod
+    def from_token(cls, token):
+        """The usable invitation for this link token, or None."""
+        if not token or len(token) > 100:
+            return None
+        invitation = cls.objects.filter(token_hash=cls.hash_token(token)).first()
+        return invitation if invitation and invitation.is_usable() else None
+
+    def is_usable(self):
+        return self.used_at is None and self.expires_at > timezone.now()
+
+    @property
+    def status(self):
+        if self.used_at:
+            return "used"
+        return "pending" if self.expires_at > timezone.now() else "expired"

@@ -1,0 +1,42 @@
+{% extends "layouts/admin.html" %}
+{% block title %}Invite users{% endblock %}
+{% block content %}
+<div class="admin-head">
+  <div><h1>Invite users</h1><p class="muted">There is no public sign-up. Enter a person's email address and they get a link to create their account.</p></div>
+</div>
+
+<div class="grid grid-2-1">
+  <section class="panel" aria-labelledby="inv-list-h">
+    <h2 id="inv-list-h">Invitations</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Email</th><th>Status</th><th>Sent</th><th>Invited by</th><th></th></tr></thead>
+      <tbody>{% for inv in page %}
+        <tr>
+          <td>{{ inv.email }}</td>
+          <td>{% if inv.status == "used" %}<span class="badge badge-ok">account created</span> <span class="muted small">{{ inv.used_by }}</span>
+              {% elif inv.status == "pending" %}<span class="badge badge-warn">waiting</span> <span class="muted small">expires in {{ inv.expires_at|timeuntil }}</span>
+              {% else %}<span class="badge badge-neutral">expired</span>{% endif %}</td>
+          <td>{{ inv.created_at|date:"j M Y, H:i" }}</td>
+          <td>{{ inv.invited_by.username|default:"-" }}</td>
+          <td>{% if inv.status != "used" %}
+            <form method="post" action="{% url 'monitoring:revoke_invite' inv.pk %}" class="inline-form">
+              {% csrf_token %}<button type="submit" class="btn-link">{% if inv.status == "pending" %}Revoke{% else %}Remove{% endif %}</button>
+            </form>{% endif %}</td>
+        </tr>
+      {% empty %}<tr><td colspan="5" class="muted">No invitations yet.</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% include "monitoring/_pager.html" %}
+  </section>
+
+  <section class="panel" aria-labelledby="inv-new-h">
+    <h2 id="inv-new-h">Send an invitation</h2>
+    <form method="post" novalidate>
+      {% csrf_token %}
+      {% include "accounts/_field.html" with field=form.email %}
+      <button type="submit" class="btn btn-block">Send invitation email</button>
+    </form>
+    <p class="muted small">The link works once and expires after {{ hours }} hours. Sending a new invitation to the same address cancels the old link.
+      The person then picks a username and password, and confirms a 6-digit code sent to the same address.</p>
+  </section>
+</div>
+{% endblock %}

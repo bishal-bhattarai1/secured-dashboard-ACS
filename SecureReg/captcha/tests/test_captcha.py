@@ -198,7 +198,7 @@ class WidgetTests(TestCase):
         cache.clear()
 
     def test_register_page_accessible_markup(self):
-        html = self.client.get(reverse("accounts:register")).content.decode()
+        html = self.client.get(reverse("accounts:login")).content.decode()
         self.assertIn('role="tablist"', html)
         self.assertEqual(html.count('role="tab"'), 4)
         self.assertIn('role="slider"', html)
@@ -209,6 +209,6 @@ class WidgetTests(TestCase):
         self.assertNotIn("<script>", html)
 
     def test_selected_type_kept(self):
-        html = self.client.get(reverse("accounts:register") + "?captcha_type=grid").content.decode()
+        html = self.client.get(reverse("accounts:login") + "?captcha_type=grid").content.decode()
         self.assertIn('data-type="grid"', html)
         self.assertRegex(html, r"Select all (CIRCLE|SQUARE|TRIANGLE|STAR)S")
