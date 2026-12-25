@@ -399,7 +399,7 @@ STORAGES = {
 WHITENOISE_AUTOREFRESH = DEBUG
 
 LANGUAGE_CODE = "en-gb"
-TIME_ZONE = "Europe/London"
+TIME_ZONE = "Asia/Kathmandu"   # times are saved in UTC and shown in Nepal time
 USE_I18N = True
 USE_TZ = True
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
@@ -420,17 +420,18 @@ LOGGING = {
     },
     "handlers": {
         # SECURITY: rotating files cap disk usage, so log flooding cannot fill the disk.
+        # delay: open the file only when needed. Windows cannot rotate a file two processes hold open.
         "security_file": {
             "class": "logging.handlers.RotatingFileHandler",
             "filename": LOG_DIR / "security.log",
             "maxBytes": 5 * 1024 * 1024, "backupCount": 5,
-            "formatter": "json", "encoding": "utf-8",
+            "formatter": "json", "encoding": "utf-8", "delay": True,
         },
         "app_file": {
             "class": "logging.handlers.RotatingFileHandler",
             "filename": LOG_DIR / "app.log",
             "maxBytes": 5 * 1024 * 1024, "backupCount": 3,
-            "formatter": "plain", "encoding": "utf-8",
+            "formatter": "plain", "encoding": "utf-8", "delay": True,
         },
         "console": {"class": "logging.StreamHandler", "formatter": "plain"},
     },
@@ -440,3 +441,6 @@ LOGGING = {
         "django": {"handlers": ["app_file", "console"], "level": "WARNING"},
     },
 }
+if TESTING:   # test runs must not write made-up events into the real logs
+    for _name in ("security_file", "app_file"):
+        LOGGING["handlers"][_name] = {"class": "logging.NullHandler"}

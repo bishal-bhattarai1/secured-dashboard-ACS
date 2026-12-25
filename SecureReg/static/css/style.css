@@ -468,8 +468,7 @@ fieldset.captcha legend { font-weight: 600; font-size: var(--t-sm); padding: 0 .
   clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 @media (max-width: 520px) { .qr-pair { flex-direction: column; align-items: flex-start; } }
 
-/* Change password: same shell and sizes as sign-in; the strength box is cut down to what decides pass or fail. */
-.auth-form .lede-tight { margin-bottom: 1.35rem; }
+/* Change password: the strength box is cut down to what decides pass or fail. */
 .pw-form .field { margin-bottom: 0; }
 .pw-form .pw-new { margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
 .with-action { position: relative; }

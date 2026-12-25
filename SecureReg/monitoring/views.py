@@ -63,7 +63,8 @@ def stats_api(request):
     since = now - timedelta(hours=24)
     qs = SecurityEvent.objects.filter(timestamp__gte=since)
 
-    hours = [(since + timedelta(hours=i + 1)).replace(minute=0, second=0, microsecond=0) for i in range(24)]
+    local = timezone.localtime(since)   # whole hours in local time, like TruncHour (Nepal is UTC+5:45)
+    hours = [(local + timedelta(hours=i + 1)).replace(minute=0, second=0, microsecond=0) for i in range(24)]
     series = {t: {h: 0 for h in hours} for t in ("login_success", "login_failed", "registration_success")}
     rows = (qs.filter(event_type__in=series.keys()).annotate(hour=TruncHour("timestamp"))
             .values("event_type", "hour").annotate(n=Count("id")))
