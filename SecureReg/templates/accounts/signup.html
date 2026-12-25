@@ -7,8 +7,8 @@
 {% block auth_top %}<span>Already registered?</span> <a href="{% url 'accounts:login' %}">Sign in</a>{% endblock %}
 {% block content %}
 <h1>Create your account</h1>
-<p class="lede">You were invited by an administrator. Pick a username and a strong password for your SecureReg account
-  (not your email password). We then email you a 6-digit code to confirm the address.</p>
+<p class="lede">An administrator invited you. Choose a username and a password for SecureReg (not your email
+  password), and we'll email you a 6-digit code to confirm your address.</p>
 
 {% if form.non_field_errors %}
   <div class="alert alert-error">{% for e in form.non_field_errors %}{{ e }} {% endfor %}</div>
@@ -17,23 +17,34 @@
 <form method="post" novalidate id="register-form" data-flow="register"
       data-strength-url="{% url 'password_strength_api' %}">
   {% csrf_token %}
-  {% include "accounts/_field.html" with field=form.username %}
-  <div class="field">
-    <label for="id_email">Email address</label>
-    {# Fixed by the invitation. Disabled and has no name, so it is never sent; the server uses the invitation's address. #}
-    <input type="email" id="id_email" class="input-locked" value="{{ email }}" disabled>
-    <small class="help">Set by your invitation and cannot be changed.</small>
-  </div>
+  <fieldset class="form-section">
+    <legend>Account details</legend>
+    {% include "accounts/_field.html" with field=form.username %}
+    <div class="field">
+      <label for="id_email">Email address</label>
+      {# Fixed by the invitation. Disabled and has no name, so it is never sent; the server uses the invitation's address. #}
+      <div class="locked-wrap">
+        <input type="email" id="id_email" class="input-locked" value="{{ email }}" disabled aria-describedby="email-help">
+        <svg class="locked-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+          <rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"/>
+        </svg>
+      </div>
+      <small class="help" id="email-help">This is the address your invitation was sent to. It can't be changed.</small>
+    </div>
+  </fieldset>
 
-  {% include "accounts/_password_field.html" with field=form.password1 %}
-  <div class="password-tools">
-    <button type="button" class="btn btn-secondary btn-small" id="generate-password">Generate a strong password</button>
-    <span class="muted small" id="generated-note" hidden>Generated. Save it in your password manager.</span>
-  </div>
-  {% include "accounts/_strength_meter.html" %}
-
-  {% include "accounts/_password_field.html" with field=form.password2 %}
-  <p class="match" id="password-match" aria-live="polite"></p>
+  <fieldset class="form-section">
+    <legend>Choose a password</legend>
+    {% include "accounts/_password_field.html" with field=form.password1 %}
+    <div class="password-tools">
+      <button type="button" class="btn btn-secondary btn-small" id="generate-password">Generate a strong password</button>
+      <span class="muted small" id="generated-note" hidden>Generated. Save it in your password manager.</span>
+    </div>
+    {% include "accounts/_strength_meter.html" %}
+    {% include "accounts/_password_field.html" with field=form.password2 %}
+    <p class="match" id="password-match" aria-live="polite"></p>
+  </fieldset>
 
   {% include "captcha/widget.html" %}
 

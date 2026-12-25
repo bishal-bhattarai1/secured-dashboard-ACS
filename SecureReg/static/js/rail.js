@@ -40,8 +40,13 @@
       password: function () { return val("id_username") !== "" && val("id_password") !== ""; },
       human: humanDone,
       "2fa": function () { return false; }
+    },
+    change: {
+      confirm: function () { return val("id_old_password") !== "" || /^\d{6}$/.test(val("id_code")); }
     }
-  }[flow];
+  };
+  checks.change.password = checks.register.password;
+  checks = checks[flow];
   if (!checks) return;
 
   var STATUS = { done: "Passed", current: "In progress", todo: "", skip: "Not needed" };
@@ -65,7 +70,8 @@
         li.setAttribute("data-state", state);
         if (state === "current") li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
         var status = li.querySelector("[data-status]");
-        if (status) status.textContent = STATUS[state];
+        // The server has not checked the current password yet, so do not say it passed.
+        if (status) status.textContent = key === "confirm" && state === "done" ? "Entered" : STATUS[state];
         if (state === "done") {                  // a short "gate opened" moment, in answer to the user
           li.classList.add("just-passed");
           window.setTimeout(function () { li.classList.remove("just-passed"); }, 450);

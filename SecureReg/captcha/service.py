@@ -19,7 +19,6 @@ from . import generator
 from .models import CaptchaChallenge
 
 KINDS = ("text", "math", "grid", "slider")
-ALIASES = {"image": "text"}          # old name for the text type
 SESSION_IDS = "captcha_ids"           # challenge ids issued to this session
 SESSION_FAILURES = "captcha_failures"  # drives adaptive difficulty
 MAX_SESSION_IDS = 10                  # several tabs / refreshes; oldest dropped
@@ -28,7 +27,6 @@ MAX_TELEMETRY_LENGTH = 500
 
 
 def normalise_kind(kind):
-    kind = ALIASES.get(kind, kind)
     return kind if kind in KINDS else settings.CAPTCHA_DEFAULT_TYPE
 
 
@@ -104,16 +102,12 @@ def create_challenge(kind=None, session=None):
 
 def check_drag_telemetry(raw):
     """
-    Slider only. Reject drags that look automated. Returns None if OK, else a reason.
+    Slider only. Returns None if the drag looks human, else a reason.
 
-    The browser reports {"input": "pointer"|"keyboard", "duration": ms,
-    "moves": n, "y_var": px}. A script that sets the answer directly, or
-    "drags" in one jump / a perfectly straight line / impossibly fast, fails.
-    Keyboard use (accessibility) is allowed with its own, looser rules.
-
-    HONEST LIMIT: telemetry comes from the client, so a determined bot can
-    fake it. It raises the cost of automation; the HMAC'd answer, the
-    session binding, expiry, attempt limits and rate limiting do the rest.
+    The browser reports {"input", "duration", "moves", "y_var"}. A script that
+    jumps, moves in a perfect line or is impossibly fast fails. LIMIT: this
+    comes from the client, so a determined bot can fake it; the other checks
+    (session, expiry, attempts, rate limit) still apply.
     """
     if not raw or len(raw) > MAX_TELEMETRY_LENGTH:
         return "missing_telemetry"

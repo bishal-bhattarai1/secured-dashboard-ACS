@@ -1,6 +1,6 @@
 SecureReg - Secure User Registration System
 CET324 Advanced Cyber Security
-Python 3 + Django 5.2 LTS + SQLite
+Python 3 + Django 5.2 LTS + PostgreSQL
 ==========================================================================
 
 1. QUICK START
@@ -8,11 +8,24 @@ Python 3 + Django 5.2 LTS + SQLite
     python -m venv venv
     source venv/bin/activate          (Windows: venv\Scripts\activate)
     pip install -r requirements.txt
+    (create the PostgreSQL database and add DB_* to .env - see below)
     python manage.py migrate
     python manage.py createsuperuser  (optional - an admin-role account for the security monitor)
     python manage.py runserver
 
 Open http://127.0.0.1:8000/
+
+Database: install PostgreSQL, then in pgAdmin open the Query Tool on the
+"postgres" database and run these one at a time, with your own password:
+    CREATE ROLE securereg_user LOGIN CREATEDB PASSWORD 'your-password';
+    CREATE DATABASE securereg OWNER securereg_user;
+(CREATEDB is only needed to run the tests.) Then add to .env:
+    DB_NAME=securereg
+    DB_USER=securereg_user
+    DB_PASSWORD='your-password'
+    DB_HOST=localhost
+    DB_PORT=5432
+The tables appear in pgAdmin under securereg > Schemas > public > Tables.
 
 On first run, settings.py (python-dotenv) creates a .env file with three
 random secrets made by Python's `secrets` module - SECRET_KEY,
@@ -32,18 +45,17 @@ Pages
     /accounts/login/           sign in: password + CAPTCHA, no email code (plus 2FA if turned on)
     /accounts/dashboard/       account overview and recent activity
     /accounts/2fa/             set up / remove two-factor authentication
-    /accounts/password/change/ change password
+    /accounts/password/change/ change password (forgot the current one? an emailed code replaces it)
     /monitoring/dashboard/     admin panel: security monitor (role "admin" only)
-    /monitoring/users/         admin: every account, role changes, (de)activate, unlock, reset 2FA
+    /monitoring/users/         admin: every account, role changes, (de)activate, unlock, reset 2FA, delete
     /monitoring/invitations/   admin: invite a user by email, see and revoke invitations
     /monitoring/events/        admin: full audit log with filters
     /monitoring/honeypot/      admin: honeypot settings, hits, blocked IPs
     /admin/, /wp-login.php ... HONEYPOT decoy admin logins (the real admin is DJANGO_ADMIN_URL)
     /secure-admin/             Django admin (path set by DJANGO_ADMIN_URL)
 
-Tests and benchmark
-    python manage.py test      (217 tests across accounts, captcha, monitoring)
-    python benchmark.py        (hashing cost, Argon2 tuning, strength estimator, CAPTCHA)
+Tests
+    python manage.py test      (241 tests across accounts, captcha, monitoring)
 
 
 2. PROJECT STRUCTURE
@@ -60,6 +72,8 @@ accounts/
     backends.py         ModelBackend + account lockout with exponential back-off
     totp.py             RFC 6238 TOTP, written from the RFC (standard library only)
     crypto.py           Fernet field encryption + HMAC-SHA256 blind index
+    password_code.py    emailed code in place of a forgotten current password
+    mailer.py           sends every email (invitation, sign-up code, password code)
     ratelimit.py        per-IP rate limiting decorator
     middleware.py       CSP / security headers, session idle timeout
     views.py, urls.py, admin.py, tests/
@@ -168,8 +182,8 @@ Custom extensions:
   * Password age (accounts/password_policy.py): expires after 90 days -
     PasswordExpiryMiddleware then lets the user reach only the change page;
     warning banner 14 days before; minimum age 24 hours (stops cycling
-    through the history), skipped for a forced change and never applied to
-    an admin reset.
+    through the history), skipped for a forced change or an emailed code and
+    never applied to an admin reset.
   * DEMO_MODE=True in .env (video demonstration only): expiry 3 minutes with
     the banner in the last minute, no minimum age, lockout exactly 1 minute.
     A red banner on every page shows it is on.
@@ -289,6 +303,17 @@ Custom extensions:
         EMAIL_HOST_PASSWORD=<16-character Gmail app password>
     (Google account -> Security -> 2-Step Verification -> App passwords).
     Without these, the email is printed in the runserver terminal.
+
+  Forgotten current password (accounts/password_code.py)
+  * On the change-password page a signed-in user can have a 6-digit code sent
+    to the registered address and type it in place of the current password. A
+    hijacked session alone is still not enough: the mailbox is needed too.
+  * Only an HMAC of the code is stored, bound to the account and session.
+    10-minute expiry, 5 wrong tries, single use, at most 3 emails per hour per
+    account. The strength and history rules still apply; the 24-hour minimum
+    age is skipped, because someone who forgot the password cannot wait.
+  * Events: password_code_sent, password_code_send_failed,
+    password_code_limit; password_changed records which method was used.
 
   HTTP hardening
   * Strict CSP: no 'unsafe-inline'; all JS and CSS are external files from 'self'.

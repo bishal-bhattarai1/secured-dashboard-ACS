@@ -1,22 +1,12 @@
 """
 accounts/hashers.py - Argon2id password hasher with a secret PEPPER.
 
-Extends Django's built-in Argon2PasswordHasher.
-
-    password --HMAC-SHA256(pepper)--> peppered --Argon2id(random salt)--> stored hash
+    password --HMAC-SHA256(pepper)--> --Argon2id(random salt)--> stored hash
 
 SECURITY:
-- SALT (random, per password, inside the hash string): identical passwords
-  produce different hashes and rainbow tables are useless.
-- PEPPER (settings.PASSWORD_PEPPER, kept in .env, NOT in the database): if only
-  the database leaks (SQL injection, stolen backup), the attacker cannot even
-  begin offline cracking without the pepper as well.
-- ARGON2ID: memory-hard (64 MiB per guess), so GPU/ASIC cracking rigs lose
-  most of their advantage. It is the OWASP first choice.
-- The HMAC also turns any input into 64 hex characters, so huge passwords
-  cannot make hashing expensive (hash-DoS).
-- Different algorithm name ("argon2_peppered"), so Django knows which hasher
-  made each hash and can transparently upgrade older ones at login.
+- SALT (random, per password): identical passwords get different hashes.
+- PEPPER (in .env, NOT in the database): a stolen database alone cannot be cracked.
+- ARGON2ID needs 64 MiB per guess, so GPU cracking loses most of its advantage.
 """
 import hashlib
 import hmac
@@ -28,7 +18,7 @@ from django.contrib.auth.hashers import Argon2PasswordHasher
 class PepperedArgon2PasswordHasher(Argon2PasswordHasher):
     algorithm = "argon2_peppered"
 
-    # Cost parameters come from settings so they can be tuned with benchmark.py.
+    # Cost parameters come from settings.py.
     @property
     def time_cost(self):
         return settings.ARGON2_TIME_COST

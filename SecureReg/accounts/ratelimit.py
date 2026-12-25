@@ -21,21 +21,21 @@ from monitoring.audit import log_event
 from monitoring.utils import get_client_ip
 
 
-def is_rate_limited(request, scope, increment=True):
+def count_hit(key, seconds):
+    """Add 1 to a counter that is forgotten after `seconds`. Returns the new count."""
+    cache.add(key, 0, timeout=seconds)   # atomic create-if-missing
+    try:
+        return cache.incr(key)
+    except ValueError:                   # key expired between add and incr
+        cache.set(key, 1, timeout=seconds)
+        return 1
+
+
+def is_rate_limited(request, scope):
     limit, window = settings.RATE_LIMITS[scope]
     ip = get_client_ip(request) or "unknown"
     bucket = int(time.time() // window)
-    key = f"rl:{scope}:{ip}:{bucket}"
-    if increment:
-        cache.add(key, 0, timeout=window + 5)   # atomic create-if-missing
-        try:
-            count = cache.incr(key)
-        except ValueError:                      # key expired between add and incr
-            cache.set(key, 1, timeout=window + 5)
-            count = 1
-    else:
-        count = cache.get(key, 0)
-    return count > limit
+    return count_hit(f"rl:{scope}:{ip}:{bucket}", window + 5) > limit
 
 
 def rate_limit(scope, methods=("POST", "GET")):

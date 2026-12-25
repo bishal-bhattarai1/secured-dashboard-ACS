@@ -1,57 +1,37 @@
 """
-accounts/email_otp.py - email verification with a one-time code (OTP) at sign-up.
+accounts/email_otp.py - 6-digit email code at sign-up.
 
-FLOW (see accounts/invites.py for the invitation step before this)
-1. The sign-up form is validated as usual (CAPTCHA, password policy...).
-2. NO account is created yet. The validated details are kept in the
-   server-side session as a "pending registration", ENCRYPTED with Fernet:
-   username, email and the Argon2id HASH of the password (never the password
-   itself).
-3. A random 6-digit code is emailed to the address the user typed.
-4. The account is created only when the right code is entered. Until then
-   nobody can sign in, and an address that does not belong to the user can
-   never end up attached to an account.
+1. The sign-up form is valid, but NO account is created yet. The details wait
+   in the server-side session, encrypted; the password is already a hash.
+2. A random 6-digit code is emailed to the invited address.
+3. The right code creates the account, so the mailbox is proven first.
 
-SECURITY
-- The code comes from `secrets` (a CSPRNG), not `random`.
-- Only an HMAC of the code is stored, keyed with SECRET_KEY plus a random
-  per-code nonce, and compared in constant time (hmac.compare_digest).
-- It expires after EMAIL_OTP_TTL_SECONDS (10 min) and allows only
-  EMAIL_OTP_MAX_ATTEMPTS (5) wrong guesses. 5 guesses out of 1,000,000 codes
-  is a 0.0005 % chance, after which the whole pending registration is thrown
-  away and the user must start again (with a new CAPTCHA).
-- A resend makes a NEW code (the old one stops working), and resends are
-  limited by a cooldown and a maximum count, so the form cannot be used to
-  flood someone's mailbox.
-- The pending registration is tied to this browser's session and expires
-  after PENDING_REGISTRATION_TTL_SECONDS.
+SECURITY: only a keyed HMAC of the code is stored, compared in constant time.
+It expires after 10 minutes and 5 wrong tries cancel the sign-up. New codes
+have a cooldown and a maximum, so nobody's mailbox can be flooded.
 """
 import hashlib
 import hmac
 import json
-import logging
 import secrets
 import time
 
 from django.conf import settings
 from django.contrib.auth.hashers import make_password
-from django.core.mail import send_mail
-from django.template.loader import render_to_string
 
 from . import crypto
-
-logger = logging.getLogger(__name__)
+from .mailer import send_template_email
 
 SESSION_KEY = "pending_registration"
 
 
 # ----------------------------------------------------------------- helpers
-def _generate_code():
+def generate_code():
     digits = settings.EMAIL_OTP_LENGTH
     return f"{secrets.randbelow(10 ** digits):0{digits}d}"
 
 
-def _digest(code, nonce):
+def digest(code, nonce):
     key = hmac.new(settings.SECRET_KEY.encode(), b"securereg/email-otp/v1", hashlib.sha256).digest()
     return hmac.new(key, f"{nonce}:{code}".encode(), hashlib.sha256).hexdigest()
 
@@ -98,9 +78,9 @@ def clear(session):
 
 def _new_code(pending):
     """Make a fresh code (invalidating any previous one); return it in clear for the email."""
-    code = _generate_code()
+    code = generate_code()
     pending["nonce"] = secrets.token_hex(16)
-    pending["code_hash"] = _digest(code, pending["nonce"])
+    pending["code_hash"] = digest(code, pending["nonce"])
     pending["sent_at"] = time.time()
     pending["expires"] = time.time() + settings.EMAIL_OTP_TTL_SECONDS
     pending["attempts"] = 0
@@ -165,7 +145,7 @@ def verify(session, code):
         return None, "expired"
     if time.time() > pending["expires"]:
         return None, "code_expired"
-    ok = hmac.compare_digest(_digest(normalise_code(code), pending["nonce"]), pending["code_hash"])
+    ok = hmac.compare_digest(digest(normalise_code(code), pending["nonce"]), pending["code_hash"])
     if ok:
         clear(session)   # single use
         return pending, None
@@ -179,19 +159,5 @@ def verify(session, code):
 
 def send_code_email(email, username, code):
     """Send the code. Returns True if the mail server accepted it."""
-    minutes = settings.EMAIL_OTP_TTL_SECONDS // 60
-    context = {"username": username, "code": code, "minutes": minutes}
-    try:
-        send_mail(
-            subject=f"Your SecureReg verification code: {code}",
-            message=render_to_string("accounts/email/otp.txt", context),
-            html_message=render_to_string("accounts/email/otp.html", context),
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[email],
-            fail_silently=False,
-        )
-        return True
-    except Exception:   # SMTP down, wrong app password, no internet...
-        # Log the error type only - never the code or the address.
-        logger.exception("Could not send verification email")
-        return False
+    return send_template_email(email, f"Your SecureReg verification code: {code}", "otp", {
+        "username": username, "code": code, "minutes": settings.EMAIL_OTP_TTL_SECONDS // 60})

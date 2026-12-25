@@ -1,11 +1,12 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}Two-factor authentication{% endblock %}
 {% block container_class %}narrow{% endblock %}
 {% block content %}
 <div class="page-head">
   <h1>Two-factor authentication</h1>
   {% if enabled %}<p class="lede"><span class="badge badge-ok">On</span> Signing in needs your password and a code from your phone.</p>
-  {% else %}<p class="lede">Add a second step to sign-in: a 6-digit code from an app on your phone that changes every 30 seconds.</p>{% endif %}
+  {% else %}<p class="lede">After your password, sign-in will also ask for a code from an app on your phone. Setup takes about a minute.</p>{% endif %}
 </div>
 <section class="panel">
   {% if enabled %}
@@ -18,18 +19,43 @@
       <button type="submit" class="btn btn-danger btn-block">Turn off two-factor authentication</button>
     </form>
   {% else %}
-    <ol class="steps">
-      <li>Install an authenticator app, such as Google Authenticator, Microsoft Authenticator or Authy.</li>
-      <li>Scan this QR code with the app.</li>
-      <li>Type the 6-digit code the app shows.</li>
+    <ol class="setup-steps">
+      <li class="setup-step">
+        <span class="setup-num" aria-hidden="true">1</span>
+        <div class="setup-body">
+          <h2>Get an authenticator app</h2>
+          <p class="muted">Any of these work: Google Authenticator, Microsoft Authenticator or Authy. Skip this if you already have one.</p>
+        </div>
+      </li>
+      <li class="setup-step">
+        <span class="setup-num" aria-hidden="true">2</span>
+        <div class="setup-body">
+          <h2>Scan this QR code with the app</h2>
+          <div class="qr-pair">
+            <img class="qr-code" src="{{ qr }}" alt="QR code for your authenticator app" width="176" height="176">
+            <div class="qr-manual">
+              <p class="small muted">Can't scan it? Choose "Enter a setup key" in the app and type this key:</p>
+              <p class="secret-key" aria-label="Setup key {{ secret }}">{% for g in secret_groups %}<span>{{ g }}</span>{% endfor %}</p>
+              <button type="button" class="btn btn-secondary btn-small" id="copy-secret" data-secret="{{ secret|cut:' ' }}" hidden>Copy key</button>
+              <span class="small copy-note" id="copy-note" role="status"></span>
+            </div>
+          </div>
+        </div>
+      </li>
+      <li class="setup-step">
+        <span class="setup-num" aria-hidden="true">3</span>
+        <div class="setup-body">
+          <h2>Enter the code the app shows</h2>
+          <form method="post" novalidate>
+            {% csrf_token %}
+            {% include "accounts/_field.html" with field=form.code %}
+            <p class="small muted">The code changes every 30 seconds. If it's rejected, wait for the next one.</p>
+            <button type="submit" class="btn btn-block">Turn on two-factor</button>
+          </form>
+        </div>
+      </li>
     </ol>
-    <div class="qr"><img src="{{ qr }}" alt="QR code for your authenticator app" width="230" height="230"></div>
-    <p class="muted small">Can't scan it? Enter this key in the app instead:<br><code class="secret">{{ secret }}</code></p>
-    <form method="post" novalidate>
-      {% csrf_token %}
-      {% include "accounts/_field.html" with field=form.code %}
-      <button type="submit" class="btn btn-block">Verify and turn on</button>
-    </form>
   {% endif %}
 </section>
 {% endblock %}
+{% block scripts %}{% if not enabled %}<script src="{% static 'js/copy_secret.js' %}"></script>{% endif %}{% endblock %}

@@ -1,16 +1,11 @@
 """
 accounts/permissions.py - role-based access control (RBAC).
 
-Every protected page asks for a PERMISSION, never for a role directly; this
-table is the single place that says which role holds which permission.
-Adding a role (e.g. a read-only "auditor") means adding one line here.
+Every protected page asks for a PERMISSION; this table says which role has it.
 
-SECURITY
-- Least privilege: a normal user can only see and change their OWN account.
-- Admins see every account and every security event - but never secrets:
-  password hashes, 2FA secrets and backup codes are not shown to anyone.
-- Checked on the SERVER for every request (hiding a menu link is not
-  access control). Refusals are logged as possible privilege probing.
+SECURITY: least privilege - users see only their OWN account. Admins see every
+account but never secrets. Checked on the SERVER on every request, and
+refusals are logged.
 """
 from functools import wraps
 

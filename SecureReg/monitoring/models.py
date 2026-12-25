@@ -3,7 +3,16 @@ monitoring/models.py - persistent security audit trail and IP block-list.
 """
 from django.core.cache import cache
 from django.db import models
+from django.db.models.functions import Lower
 from django.utils import timezone
+
+
+class SecurityEventQuerySet(models.QuerySet):
+    def for_username(self, username):
+        """Events logged under `username`, case-insensitive, like username__iexact - but on
+        PostgreSQL that compares UPPER(), which cannot use our index and scans the whole log. This
+        compares LOWER() on both sides and uses event_user_lower_time_idx."""
+        return self.alias(username_lower=Lower("username")).filter(username_lower=Lower(models.Value(username)))
 
 
 class SecurityEvent(models.Model):
@@ -25,6 +34,8 @@ class SecurityEvent(models.Model):
     path = models.CharField(max_length=256, blank=True)
     details = models.JSONField(default=dict, blank=True)
 
+    objects = SecurityEventQuerySet.as_manager()
+
     class Meta:
         ordering = ["-timestamp", "-id"]   # id breaks ties, so paging never repeats or skips a row
         indexes = [
@@ -32,6 +43,8 @@ class SecurityEvent(models.Model):
             models.Index(fields=["event_type", "-timestamp"], name="event_type_time_idx"),
             # IDS rules run after EVERY event: "this type, from this IP, in the last N minutes"
             models.Index(fields=["event_type", "ip_address", "timestamp"], name="event_type_ip_time_idx"),
+            # "this user's events, newest first": user's Recent activity, admin user page, IDS rule R3
+            models.Index(Lower("username"), models.F("timestamp").desc(), name="event_user_lower_time_idx"),
         ]
 
     def __str__(self):

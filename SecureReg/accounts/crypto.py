@@ -1,30 +1,20 @@
 """
-accounts/crypto.py - field-level encryption (Fernet) and blind indexing.
+accounts/crypto.py - field encryption (Fernet) and the email blind index.
 
-WHY ENCRYPT FIELDS?
-Personal data (email addresses) and 2FA secrets are encrypted BEFORE they
-reach the database. If the database file or a backup leaks, or is dumped via
-SQL injection, the attacker sees only ciphertext. The key (FERNET_KEY) lives
-in .env, separate from the data (UK GDPR Art. 32: "encryption of personal data").
+ENCRYPTION: emails and 2FA secrets are encrypted BEFORE they reach the
+database, so a leaked database shows only ciphertext. The key is in .env.
+Fernet = AES-128-CBC + HMAC-SHA256: changed ciphertext is detected, and the
+same email encrypts differently every time.
 
-FERNET (cryptography library) = AES-128-CBC + HMAC-SHA256, encrypt-then-MAC:
-- AUTHENTICATED: any tampering with the ciphertext in the DB is detected
-  (InvalidToken) instead of silently decrypting to garbage.
-- A random 128-bit IV per encryption, so the same email encrypts differently
-  every time. Attackers cannot spot duplicate values by comparing ciphertexts.
-
-BLIND INDEX - "how can email be UNIQUE if every ciphertext is different?"
-We also store HMAC-SHA256(index_key, normalised_email). It is deterministic,
-so the database can enforce UNIQUE on it and we can look users up by email,
-but it is keyed: without the key an attacker cannot run a dictionary of
-known email addresses through it to see who is registered (an unkeyed
-SHA-256 could be brute-forced that way).
+BLIND INDEX: because every ciphertext is different, the database could not
+enforce "one account per email". So we also store HMAC-SHA256(key, email). It
+is always the same for one email, but useless to anyone without the key.
 """
 import base64
 import hashlib
 import hmac
 
-from cryptography.fernet import Fernet, InvalidToken  # noqa: F401  (re-exported for callers)
+from cryptography.fernet import Fernet
 from django.conf import settings
 
 

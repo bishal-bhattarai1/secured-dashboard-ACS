@@ -104,9 +104,9 @@ def analyse_event(event):
                 return
         # R3 - distributed attack on one account (alert once per window)
         if event.username:
-            ips = (recent.filter(event_type="login_failed", username__iexact=event.username)
+            ips = (recent.for_username(event.username).filter(event_type="login_failed")
                    .exclude(ip_address=None).values("ip_address").distinct().count())
-            already = recent.filter(event_type="ids_distributed_attack", username__iexact=event.username).exists()
+            already = recent.for_username(event.username).filter(event_type="ids_distributed_attack").exists()
             if ips >= settings.IDS_DISTRIBUTED_IP_THRESHOLD and not already:
                 _alert("ids_distributed_attack", None, event.username, distinct_ips=ips)
 

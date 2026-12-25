@@ -1,4 +1,4 @@
-"""{% checkpoints "register" current="password" %} - the checkpoint rail on sign-up/sign-in pages."""
+"""{% checkpoints "register" current="password" %} - the checkpoint rail on sign-up, sign-in and change-password pages."""
 from django import template
 
 register = template.Library()
@@ -13,6 +13,10 @@ FLOWS = {
         ("password", "Password", "Locks for a while after repeated wrong tries"),
         ("human", "Human check", "Required on every sign-in"),
         ("2fa", "Two-factor code", "Only if you turned it on"),
+    ],
+    "change": [
+        ("confirm", "Confirm it's you", "Your current password, or a code sent to your email"),
+        ("password", "New password", "Long, hard to guess and not used before"),
     ],
 }
 

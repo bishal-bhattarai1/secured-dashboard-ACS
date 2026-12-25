@@ -13,7 +13,8 @@ from django.core.validators import MaxLengthValidator
 
 from captcha.forms import BotProtectionMixin
 
-from . import password_policy
+from . import password_code, password_policy
+from .email_otp import normalise_code
 from .models import PasswordHistory, username_validator
 
 User = get_user_model()
@@ -105,7 +106,7 @@ class EmailCodeForm(forms.Form):
                                       "class": "otp-input"}))
 
     def clean_code(self):
-        code = "".join(ch for ch in self.cleaned_data["code"] if ch.isdigit())
+        code = normalise_code(self.cleaned_data["code"])
         if len(code) != settings.EMAIL_OTP_LENGTH:
             raise forms.ValidationError(f"Enter the {settings.EMAIL_OTP_LENGTH}-digit code from the email.")
         return code
@@ -148,10 +149,25 @@ class TOTPCodeForm(forms.Form):
                                       "placeholder": "123456 or backup code", "spellcheck": "false"}))
 
 
+class TOTPSetupForm(TOTPCodeForm):
+    """First code while turning 2FA on: only the app's 6-digit code (there are no backup codes yet)."""
+    code = forms.CharField(
+        label="6-digit code from the app", max_length=12,
+        widget=forms.TextInput(attrs={"autocomplete": "one-time-code", "inputmode": "numeric", "pattern": "[0-9 ]*",
+                                      "placeholder": "123456", "spellcheck": "false", "class": "otp-input"}))
+
+
 class Disable2FAForm(forms.Form):
     password = forms.CharField(strip=False, widget=forms.PasswordInput(attrs={"autocomplete": "current-password"}))
     code = forms.CharField(label="Current authentication code", max_length=12,
                            widget=forms.TextInput(attrs={"autocomplete": "one-time-code", "inputmode": "numeric"}))
+
+
+class EmailedCodeInput(forms.TextInput):
+    """Code box on the change-password page. Only ever re-displays a 6-digit code, never a typed password."""
+
+    def format_value(self, value):
+        return value if value and password_code.looks_like_code(value) else ""
 
 
 class SecurePasswordChangeForm(PasswordChangeForm):
@@ -159,10 +175,21 @@ class SecurePasswordChangeForm(PasswordChangeForm):
     Django's built-in PasswordChangeForm: it requires the OLD password (so a
     hijacked session cannot silently change it) and runs every configured
     validator - including our PasswordHistoryValidator - on the new one.
+
+    A user who forgot the old password can type a code emailed to the
+    registered address in its place (accounts/password_code.py).
     """
 
-    def __init__(self, *args, **kwargs):
+    error_messages = {**PasswordChangeForm.error_messages,
+                      "password_incorrect": "Current password is incorrect. Try again, or use an emailed code."}
+
+    def __init__(self, *args, session=None, code_mode=False, **kwargs):
         super().__init__(*args, **kwargs)
+        self.session = session
+        self.used_code = False
+        self.code_mode = code_mode   # show a code box instead of the password box
+        self.fields["old_password"].label = "Current password"
+        self.fields["new_password2"].label = "Repeat new password"
         for name in ("old_password", "new_password1", "new_password2"):
             self.fields[name].widget.attrs.update(PASSWORD_WIDGET_ATTRS)
             # Bound the old password too, so it cannot be used for hash-DoS.
@@ -170,15 +197,34 @@ class SecurePasswordChangeForm(PasswordChangeForm):
         self.fields["new_password1"].widget.attrs["id"] = "id_password1"
         self.fields["new_password2"].widget.attrs["id"] = "id_password2"
         self.fields["new_password1"].help_text = ""
+        if code_mode:
+            field = self.fields["old_password"]
+            field.label = "Code from the email"
+            field.widget = EmailedCodeInput(attrs={
+                "autocomplete": "one-time-code", "inputmode": "numeric", "autofocus": True, "placeholder": "123456",
+                "spellcheck": "false", "class": "otp-input", "id": "id_code", "maxlength": 12})
+
+    def clean_old_password(self):
+        value = self.cleaned_data["old_password"]
+        if self.session is not None and password_code.looks_like_code(value):
+            if password_code.check(self.session, self.user, value):
+                self.used_code = True
+                return value
+            raise forms.ValidationError("That code is wrong or no longer works. Check the newest email, or ask for "
+                                        "a new code.", code="password_code_incorrect")
+        return super().clean_old_password()
 
     def clean(self):
         # SECURITY: minimum password age - stops a user cycling through new
         # passwords to get back to an old one past the history check. Skipped
-        # when the password has expired (see accounts/password_policy.py).
+        # when the password has expired (see accounts/password_policy.py), and
+        # with an emailed code: someone who forgot the password cannot wait.
+        # The per-account limit on codes and the history check still apply.
         wait = password_policy.min_age_remaining(self.user)
-        if wait.total_seconds() > 0:
+        if wait.total_seconds() > 0 and not self.used_code:
             hours, rem = divmod(int(wait.total_seconds()) + 59, 3600)
             when = f"{hours} h {rem // 60} min" if hours else f"{rem // 60} min"
             raise forms.ValidationError(
-                f"You changed your password recently. You can change it again in {when}.", code="password_too_new")
+                f"You changed your password recently. You can change it again in {when}. "
+                "Forgotten it? Use an emailed code instead.", code="password_too_new")
         return super().clean()

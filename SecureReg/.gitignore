@@ -1,5 +1,4 @@
 .env
-.env.example
 db.sqlite3
 logs/*.log*
 staticfiles/

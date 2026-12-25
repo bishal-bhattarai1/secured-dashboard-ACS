@@ -6,12 +6,10 @@ middleware, the change-password form and the template banner.
     PASSWORD_EXPIRY_WARNING   banner shown this long before expiry
     PASSWORD_MIN_AGE          cannot change again sooner than this
 
-WHY A MINIMUM AGE: without one, a user forced to change could change five
-times in a row and land back on the old password, defeating the history
-check (PasswordHistoryValidator). It does NOT apply to a forced change of an
-expired password, and it is enforced in the user's change form only - not as
-an AUTH_PASSWORD_VALIDATOR - so an admin can still reset a compromised
-account's password at once.
+WHY A MINIMUM AGE: without one, a user could change five times in a row and
+land back on the old password. It is skipped for an expired password and for a
+change made with an emailed code, and it is not an AUTH_PASSWORD_VALIDATOR, so
+an admin can still reset a compromised account at once.
 
 NOTE: NIST SP 800-63B advises against routine expiry (users pick weaker,
 predictable passwords). It is implemented here because the brief asks for it;

@@ -84,10 +84,8 @@ class EntropyStrengthValidator:
 
 class CommonPasswordValidator:
     """
-    SECURITY: blocks the 10,000 most common passwords (data/common_passwords.txt,
-    SecLists). Stronger than Django's built-in CommonPasswordValidator, which
-    also runs: this one decodes leetspeak first, so "P@ssw0rd" and "l3tm31n"
-    are caught too, and it ignores surrounding whitespace.
+    SECURITY: blocks the 10,000 most common passwords (SecLists). Unlike
+    Django's own check it undoes leetspeak first, so "P@ssw0rd" is caught too.
     """
 
     def __init__(self, password_list_path=None):
@@ -105,12 +103,9 @@ class CommonPasswordValidator:
 
 class NoUsernameInPasswordValidator:
     """
-    SECURITY: Django's UserAttributeSimilarityValidator only catches passwords
-    that are SIMILAR overall ("alice2024" vs "alice"). It misses a short
-    username hidden inside a long password ("MyNameIsAlice!42"). The username
-    is the attacker's first guess, so it is blocked anywhere in the password,
-    case-insensitively and after undoing leetspeak. The email address and its
-    parts ("alice.smith@uni.ac.uk" -> "alice", "smith") are checked too.
+    SECURITY: Django's similarity check misses a short username hidden in a
+    long password ("MyNameIsAlice!42"). This blocks the username, the email and
+    the email's parts anywhere in the password, also after undoing leetspeak.
     """
 
     def __init__(self, min_part_length=3):
@@ -171,15 +166,11 @@ class PasswordHistoryValidator:
 
 class BreachedPasswordValidator:
     """
-    Optional check against the Have I Been Pwned database of 800M+ breached
-    passwords (enable with HIBP_CHECK_ENABLED=1 in .env).
+    Optional check against Have I Been Pwned (HIBP_CHECK_ENABLED=1 in .env).
 
-    SECURITY - k-ANONYMITY: only the first 5 hex characters of the password's
-    SHA-1 are sent. The API returns ~800 hash suffixes sharing that prefix
-    and the comparison happens locally, so neither the password nor its full
-    hash ever leaves the server.
-    It FAILS OPEN (logs a warning) if the API is unreachable, so an outage
-    cannot block every registration.
+    SECURITY - k-ANONYMITY: only the first 5 characters of the SHA-1 are sent;
+    the comparison happens here, so the password never leaves the server.
+    If the site is unreachable the check is skipped and a warning is logged.
     """
 
     API = "https://api.pwnedpasswords.com/range/"

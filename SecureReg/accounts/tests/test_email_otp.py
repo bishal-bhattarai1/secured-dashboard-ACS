@@ -153,7 +153,7 @@ class EmailOTPTests(TestCase):
         self.assertEqual(User.objects.count(), 1)
 
     def test_email_failure_is_reported(self):
-        with mock.patch("accounts.email_otp.send_mail", side_effect=OSError("smtp down")):
+        with mock.patch("accounts.mailer.send_mail", side_effect=OSError("smtp down")):
             resp = self.start()
         self.assertRedirects(resp, VERIFY, fetch_redirect_response=False)
         self.assertTrue(SecurityEvent.objects.filter(event_type="registration_otp_send_failed").exists())
@@ -185,6 +185,6 @@ class EmailOTPUnitTests(TestCase):
         self.assertEqual(email_otp.mask_email("ab@x.com"), "a*@x.com")
 
     def test_codes_are_random_six_digits(self):
-        codes = {email_otp._generate_code() for _ in range(200)}
+        codes = {email_otp.generate_code() for _ in range(200)}
         self.assertTrue(all(len(c) == 6 and c.isdigit() for c in codes))
         self.assertGreater(len(codes), 190)

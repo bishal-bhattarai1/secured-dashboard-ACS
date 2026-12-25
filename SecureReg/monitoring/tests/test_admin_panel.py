@@ -1,4 +1,6 @@
 """Role-based access control, the admin panel and the honeypot."""
+from io import StringIO
+
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.management import call_command
@@ -153,6 +155,46 @@ class UserManagementTests(TestCase):
     def test_actions_need_post(self):
         resp = self.client.get(reverse("monitoring:user_action", args=[self.user.pk]) + "?action=make_admin")
         self.assertEqual(resp.status_code, 405)
+
+    def delete(self, target, confirm=None):
+        return self.client.post(reverse("monitoring:delete_user", args=[target.pk]),
+                                {"confirm_username": target.username if confirm is None else confirm})
+
+    def test_delete_user(self):
+        SecurityEvent.objects.create(event_type="login_success", username="normal")
+        resp = self.delete(self.user)
+        self.assertRedirects(resp, reverse("monitoring:users"))
+        self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
+        # audited, and the user's past events are kept
+        self.assertTrue(SecurityEvent.objects.filter(event_type="admin_user_deleted", username="boss",
+                                                     details__target="normal").exists())
+        self.assertTrue(SecurityEvent.objects.filter(event_type="login_success", username="normal").exists())
+
+    def test_delete_needs_typed_username(self):
+        self.delete(self.user, confirm="")
+        self.delete(self.user, confirm="NORMAL")
+        self.assertTrue(User.objects.filter(pk=self.user.pk).exists())
+
+    def test_delete_refused_for_self_superuser_and_get(self):
+        self.delete(self.admin)
+        self.assertTrue(User.objects.filter(pk=self.admin.pk).exists())
+        root = User.objects.create_superuser("root", "r@example.com", PWD)
+        self.delete(root)
+        self.assertTrue(User.objects.filter(pk=root.pk).exists())
+        resp = self.client.get(reverse("monitoring:delete_user", args=[self.user.pk]))
+        self.assertEqual(resp.status_code, 405)
+
+    def test_delete_needs_admin(self):
+        self.client.force_login(self.user)
+        resp = self.delete(self.admin)
+        self.assertEqual(resp.status_code, 403)
+        self.assertTrue(User.objects.filter(pk=self.admin.pk).exists())
+
+    def test_delete_page_shows_form_only_for_others(self):
+        self.assertContains(self.client.get(reverse("monitoring:user_detail", args=[self.user.pk])),
+                            "Delete account permanently")
+        self.assertNotContains(self.client.get(reverse("monitoring:user_detail", args=[self.admin.pk])),
+                               "Delete account permanently")
 
     def test_events_filter(self):
         SecurityEvent.objects.create(event_type="login_failed", severity="warning", username="normal",
@@ -316,7 +358,7 @@ class HoneypotTests(TestCase):
 
     def test_unblock_command(self):
         self.trap_login()
-        call_command("unblock_ip", "127.0.0.1", stdout=open("/dev/null", "w"))
+        call_command("unblock_ip", "127.0.0.1", stdout=StringIO())
         self.assertFalse(BlockedIP.objects.exists())
 
 

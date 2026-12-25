@@ -1,23 +1,13 @@
 """
-monitoring/honeypot.py - decoy admin login pages (fake admin honeypot).
+monitoring/honeypot.py - decoy admin login pages.
 
-Attack tools scan every site for /admin/, /wp-login.php, /phpmyadmin/ ...
-Our real admin is at settings.ADMIN_URL, so NOBODY legitimate has a reason
-to use these paths. The decoy looks like an ordinary admin login:
-- every visit is logged ("honeypot_trap_visit");
-- every login attempt is logged ("honeypot_trap_login", critical) with the
-  username tried - NEVER the password - and the IP is blocked at once
-  (see monitoring/ids.py rule R6, settings on the admin Honeypot page);
-- it always answers "wrong username or password", so the attacker learns
-  nothing and wastes time.
-
-SECURITY NOTES
-- The decoy form is CSRF-protected like every form. Otherwise a malicious
-  site could make a VISITOR's browser POST to the decoy and get that
-  innocent visitor's IP blocked (a denial-of-service via the honeypot).
-  For the same reason plain visits only block after several hits.
-- A signed-in admin who opens a decoy (e.g. to test it) is logged but never
-  blocked, so the admin cannot lock themselves out.
+Attack tools try /admin/, /wp-login.php, /phpmyadmin/ on every site. Our real
+admin is at settings.ADMIN_URL, so anyone using these paths is probing.
+- Every visit is logged. A login attempt is logged with the username (NEVER
+  the password) and the IP is blocked (monitoring/ids.py, rule R6).
+- It always answers "wrong username or password".
+- The decoy form is CSRF-protected, so another site cannot get an innocent
+  visitor blocked. A signed-in admin testing a decoy is never blocked.
 """
 import re
 

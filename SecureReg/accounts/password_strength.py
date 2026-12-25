@@ -1,37 +1,21 @@
 """
-accounts/password_strength.py - zxcvbn-style, pattern-aware strength estimator.
+accounts/password_strength.py - pattern-aware strength estimator (a simplified
+version of Dropbox's zxcvbn).
 
-WHY NOT JUST COUNT CHARACTER TYPES?
-"Password2024!" has upper, lower, digit and symbol, and naive entropy rates it
-at 85 bits, yet it falls in the first seconds of any cracking run. Attackers
-try dictionary words, leetspeak, keyboard walks, sequences, repeats and years
-long before brute force. This estimator models those strategies (a simplified
-version of Dropbox's zxcvbn):
+WHY: "Password2024!" has every character type, yet attackers guess it in
+seconds, because they try words, keyboard walks and years before brute force.
 
-  1. NAIVE ENTROPY = length x log2(pool). Pool = lower 26 + upper 26 +
-     digits 10 + symbols 33 + other Unicode 100, for each class present.
-  2. Find every weak PATTERN and give it its REAL entropy - the bits an
-     attacker needs to guess it:
-        dictionary word  log2(rank in common_passwords.txt) + caps/leet bits
-        user's own name  ~1 bit (it is the attacker's first guess)
-        keyboard walk    zxcvbn's formula (start key x turns x adjacency)
-        sequence         start character x length x direction
-        repeat           bits of the repeated block + log2(repeat count)
-        year 1950-2039   log2(90)
-  3. Choose NON-OVERLAPPING patterns GREEDILY, biggest saving first.
-  4. EFFECTIVE bits = pattern bits + log2(pool) for every character not in a
-     pattern, + log2(#patterns) for the order they appear in.
-  5. CAPS: an exact common password is capped at 5 bits; a common word plus
-     decoration ("Password2024!") is capped at 30 bits.
-  6. score 0-100 = effective bits; bands Very weak <28, Weak <36, Fair <60,
-     Strong <80, Very strong 80+; crack times for three attacker models.
+  1. Naive entropy = length x log2(pool of the character types used).
+  2. Find weak PATTERNS and give each its real cost in bits: common words,
+     the user's own name, keyboard walks, sequences, repeats and years.
+  3. Keep non-overlapping patterns, biggest saving first.
+  4. Effective bits = the patterns' bits + brute force for the other characters.
+  5. Caps: an exact common password 5 bits, a decorated one 30 bits.
+  6. Score 0-100 = effective bits. 60 ("Strong") is needed to pass.
 
-SECURITY: every step is O(n) or O(n^2) with n <= 128 (PASSWORD_MAX_LENGTH)
-and no backtracking regex, so the analyser itself cannot be used for DoS.
-
-The browser runs a lighter copy (static/js/strength.js) for instant
-feedback, but THIS server-side check is authoritative: anything done in the
-browser can be bypassed by an attacker.
+The browser runs a lighter copy (static/js/strength.js) for instant feedback;
+THIS check on the server decides. Input is at most 128 characters, so the
+estimator itself cannot be used for DoS.
 """
 import math
 import re
@@ -291,10 +275,90 @@ def _match_years(password):
     return [(m.start(), m.end(), math.log2(90), "year") for m in _YEAR_RE.finditer(password)]
 
 
-# ---------------------------------------------------------------- main entry point
+# ---------------------------------------------------------------- steps of the estimate
 def _band(score):
     return next(level for level, (limit, _) in enumerate(BANDS) if score < limit)
 
+
+def _find_patterns(password, common, user_words):
+    """Steps 1-2: every weak pattern in the password, with its real cost in bits."""
+    return (_match_dictionary(password, common, user_words) + _match_keyboard(password)
+            + _match_sequences(password) + _match_repeats(password, common) + _match_years(password))
+
+
+def _choose_patterns(candidates, length, per_char):
+    """Step 3: non-overlapping patterns, biggest saving first. Returns (chosen, characters not covered)."""
+    candidates.sort(key=lambda c: ((c[1] - c[0]) * per_char - c[2], c[1] - c[0]), reverse=True)
+    covered = [False] * length
+    chosen = []
+    for i, j, bits, kind in candidates:
+        if (j - i) * per_char - bits > 0 and not any(covered[i:j]):
+            covered[i:j] = [True] * (j - i)
+            chosen.append((i, j, bits, kind))
+    return sorted(chosen), covered.count(False)
+
+
+def _is_decorated_word(password, words):
+    """One common word plus a few digits/symbols, e.g. "Password2024!"."""
+    if len(words) != 1:
+        return False
+    start, end = words[0][:2]
+    rest = password[:start] + password[end:]
+    return 0 < len(rest) <= MAX_DECORATION_CHARS and not any(ch.isalpha() for ch in rest)
+
+
+def _crack_times(bits):
+    """Step 6: on average the attacker succeeds half-way through the search. Capped to avoid overflow."""
+    guesses = 2.0 ** min(bits, 512) / 2
+    return {
+        "online": format_duration(guesses / ONLINE_RATE_LIMITED_PER_SEC),
+        "offline_slow": format_duration(guesses / OFFLINE_ARGON2_PER_SEC),
+        "offline_fast": format_duration(guesses / OFFLINE_FAST_HASH_PER_SEC),
+    }
+
+
+PATTERN_WARNINGS = {
+    "keyboard": "Keyboard patterns like 'qwerty' or '1qaz' are easy to guess.",
+    "sequence": "Sequences like 'abcd' or '9876' are easy to guess.",
+    "repeat": "Repeats like 'aaaa' or 'abcabc' are easy to guess.",
+    "year": "Years are easy to guess.",
+}
+
+
+def _warnings(kinds, exact_common, decorated_common, has_user_input):
+    """What is wrong with the password."""
+    out = []
+    if exact_common:
+        out.append("This is one of the most common passwords - attackers try it first.")
+    elif decorated_common:
+        out.append("A common word with numbers or symbols added is still easy to guess.")
+    elif "dictionary" in kinds:
+        out.append("Contains a common password or word.")
+    if has_user_input:
+        out.append("Contains your username or email address.")
+    return out + [text for kind, text in PATTERN_WARNINGS.items() if kind in kinds]
+
+
+def _suggestions(password, common, kinds, words, has_user_input, checklist, min_length):
+    """What to do about it."""
+    if not password:
+        return ["Enter a password."]
+    lowered = password.lower()
+    found = [password[i:j] for i, j, _, _ in words]
+    tips = [
+        (not checklist["length"], f"Use at least {min_length} characters - length matters most."),
+        (has_user_input, "Do not include your username or email."),
+        (any(w != w.lower() for w in found), "Capitalising a word adds very little."),
+        (any(lowered[i:j] not in common for i, j, _, _ in words),
+         "Swaps like '@' for 'a' or '0' for 'o' do not fool attackers."),
+        ("year" in kinds, "Avoid years and dates linked to you."),
+        (not checklist["strong_enough"], "Add a few more uncommon words or random characters - "
+                                         "a passphrase of 4-5 random words works well."),
+    ]
+    return [text for applies, text in tips if applies]
+
+
+# ---------------------------------------------------------------- main entry point
 
 def estimate_strength(password, common=MappingProxyType({}), user_inputs=(), min_length=12, min_score=60):
     """
@@ -306,72 +370,39 @@ def estimate_strength(password, common=MappingProxyType({}), user_inputs=(), min
         min_score, min_length
     The password itself is never included in the result.
     """
-    if not isinstance(common, (dict, MappingProxyType)):
-        common = {w: r for r, w in enumerate(common, 1)}   # tolerate a plain set/list
     password = password or ""
-    n = len(password)
     lowered = password.lower()
+    decoded = [lowered] + [lowered.translate(m) for m in LEET_MAPS]   # also with leetspeak undone
     user_words = _user_words(user_inputs)
-    pool = charset_size(password)
-    per_char = math.log2(pool) if password else 0.0
-    naive = n * per_char
+    per_char = math.log2(charset_size(password))
+    naive = len(password) * per_char
 
-    # 1-2. Every candidate pattern with its real cost.
-    candidates = []
-    if password:
-        candidates += _match_dictionary(password, common, user_words)
-        candidates += _match_keyboard(password)
-        candidates += _match_sequences(password)
-        candidates += _match_repeats(password, common)
-        candidates += _match_years(password)
+    # 1-3. Find the weak patterns and keep the best non-overlapping ones.
+    patterns, uncovered = _choose_patterns(_find_patterns(password, common, user_words), len(password), per_char)
+    kinds = {p[3] for p in patterns}
+    words = [p for p in patterns if p[3] == "dictionary"]
 
-    # 3. Greedy, non-overlapping: the pattern that saves the most bits wins.
-    candidates.sort(key=lambda c: ((c[1] - c[0]) * per_char - c[2], c[1] - c[0]), reverse=True)
-    covered = [False] * n
-    chosen = []
-    for i, j, bits, kind in candidates:
-        if (j - i) * per_char - bits > 0 and not any(covered[i:j]):
-            covered[i:j] = [True] * (j - i)
-            chosen.append((i, j, bits, kind))
-    chosen.sort()
-
-    # 4. Effective entropy.
-    bits = sum(c[2] for c in chosen) + covered.count(False) * per_char
-    if len(chosen) > 1:
-        bits += math.log2(len(chosen))   # the attacker must also guess the order of the parts
-    bits = min(bits, naive)              # patterns can only ever make a password weaker
+    # 4. Effective entropy: the patterns' real cost + brute force for the rest.
+    bits = sum(p[2] for p in patterns) + uncovered * per_char
+    if len(patterns) > 1:
+        bits += math.log2(len(patterns))   # the attacker must also guess the order of the parts
+    bits = min(bits, naive)                # patterns can only ever make a password weaker
 
     # 5. Caps for the two classic human choices.
-    exact_common = bool(password) and any(
-        v in common for v in [lowered] + [lowered.translate(m) for m in LEET_MAPS])
-    dict_parts = [c for c in chosen if c[3] == "dictionary"]
-    decoration = "".join(ch for k, ch in enumerate(password)
-                         if not any(i <= k < j for i, j, _, _ in dict_parts))
-    decorated_common = (not exact_common and len(dict_parts) == 1
-                        and 0 < len(decoration) <= MAX_DECORATION_CHARS
-                        and not any(ch.isalpha() for ch in decoration))
+    exact_common = any(v in common for v in decoded)
+    decorated_common = not exact_common and _is_decorated_word(password, words)
     if exact_common:
         bits = min(bits, EXACT_COMMON_CAP_BITS)
     elif decorated_common:
         bits = min(bits, DECORATED_COMMON_CAP_BITS)
 
+    # 6. Score, checklist and advice.
     score = max(0, min(100, int(round(bits))))
     level = _band(score)
-
-    # 6. Crack times: on average the attacker succeeds half-way through the
-    #    search space. Capped so a 128-character password cannot overflow.
-    guesses = 2.0 ** min(bits, 512) / 2
-    crack_times = {
-        "online": format_duration(guesses / ONLINE_RATE_LIMITED_PER_SEC),
-        "offline_slow": format_duration(guesses / OFFLINE_ARGON2_PER_SEC),
-        "offline_fast": format_duration(guesses / OFFLINE_FAST_HASH_PER_SEC),
-    }
-
-    kinds = {c[3] for c in chosen}
-    has_user_input = any(w in lowered or any(w in lowered.translate(m) for m in LEET_MAPS) for w in user_words)
     classes = {_char_class(ch) for ch in password}
+    has_user_input = any(w in v for w in user_words for v in decoded)
     checklist = {
-        "length": n >= min_length,
+        "length": len(password) >= min_length,
         "lower": "lower" in classes,
         "upper": "upper" in classes,
         "digit": "digit" in classes,
@@ -380,54 +411,17 @@ def estimate_strength(password, common=MappingProxyType({}), user_inputs=(), min
         "no_username": bool(password) and not has_user_input,
         "strong_enough": score >= min_score,
     }
-
-    # Warnings say what is wrong; suggestions say what to do about it.
-    warnings, suggestions = [], []
-    if not password:
-        suggestions.append("Enter a password.")
-    else:
-        if exact_common:
-            warnings.append("This is one of the most common passwords - attackers try it first.")
-        elif decorated_common:
-            warnings.append("A common word with numbers or symbols added is still easy to guess.")
-        elif "dictionary" in kinds:
-            warnings.append("Contains a common password or word.")
-        if has_user_input:
-            warnings.append("Contains your username or email address.")
-        if "keyboard" in kinds:
-            warnings.append("Keyboard patterns like 'qwerty' or '1qaz' are easy to guess.")
-        if "sequence" in kinds:
-            warnings.append("Sequences like 'abcd' or '9876' are easy to guess.")
-        if "repeat" in kinds:
-            warnings.append("Repeats like 'aaaa' or 'abcabc' are easy to guess.")
-        if "year" in kinds:
-            warnings.append("Years are easy to guess.")
-
-        if n < min_length:
-            suggestions.append(f"Use at least {min_length} characters - length matters most.")
-        if has_user_input:
-            suggestions.append("Do not include your username or email.")
-        if any(c[3] == "dictionary" and password[c[0]:c[1]] != password[c[0]:c[1]].lower() for c in dict_parts):
-            suggestions.append("Capitalising a word adds very little.")
-        if any(lowered[c[0]:c[1]] not in common for c in dict_parts):
-            suggestions.append("Swaps like '@' for 'a' or '0' for 'o' do not fool attackers.")
-        if "year" in kinds:
-            suggestions.append("Avoid years and dates linked to you.")
-        if score < min_score:
-            suggestions.append("Add a few more uncommon words or random characters - "
-                               "a passphrase of 4-5 random words works well.")
-
     return {
         "score": score,
         "level": level,
         "label": LABELS[level],
         "entropy_bits": round(bits, 1),
         "naive_bits": round(naive, 1),
-        "crack_times": crack_times,
-        "warnings": warnings,
-        "suggestions": suggestions,
+        "crack_times": _crack_times(bits),
+        "warnings": _warnings(kinds, exact_common, decorated_common, has_user_input),
+        "suggestions": _suggestions(password, common, kinds, words, has_user_input, checklist, min_length),
         "checklist": checklist,
-        "patterns": [{"kind": k, "start": i, "end": j, "bits": round(b, 1)} for i, j, b, k in chosen],
+        "patterns": [{"kind": k, "start": i, "end": j, "bits": round(b, 1)} for i, j, b, k in patterns],
         "min_score": min_score,
         "min_length": min_length,
     }

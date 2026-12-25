@@ -16,17 +16,13 @@ from . import password_policy
 
 class SecurityHeadersMiddleware:
     """
-    Adds the headers that Django 5's SecurityMiddleware does not set itself.
+    Adds the headers that Django's SecurityMiddleware does not set itself.
 
     SECURITY:
-    - Content-Security-Policy: the browser only runs scripts/styles from our
-      own origin. Even if an attacker injects HTML, inline <script> and
-      onclick=... handlers will not execute (XSS mitigation).
-    - Permissions-Policy: switches off camera, microphone, geolocation etc.
-      that this site never needs, shrinking what injected code could abuse.
-    - Cache-Control: no-store on HTML pages so pages showing personal data
-      (or the 2FA QR code) are not kept in the browser/proxy cache, where the
-      next user of a shared computer could see them with the Back button.
+    - Content-Security-Policy: only our own scripts and styles run (XSS).
+    - Permissions-Policy: switches off camera, microphone, location etc.
+    - Cache-Control no-store: the Back button on a shared computer cannot
+      show someone's personal pages.
     """
 
     def __init__(self, get_response):
@@ -87,7 +83,8 @@ class PasswordExpiryMiddleware:
         user = getattr(request, "user", None)
         if user is not None and password_policy.is_expired(user):
             change_url = reverse("accounts:change_password")
-            allowed = (change_url, reverse("accounts:logout"), reverse("password_strength_api"))
+            allowed = (change_url, reverse("accounts:send_password_code"), reverse("accounts:logout"),
+                       reverse("password_strength_api"))
             if request.path not in allowed and not request.path.startswith("/" + settings.STATIC_URL.lstrip("/")):
                 if not request.session.get("password_expired_logged"):
                     request.session["password_expired_logged"] = True

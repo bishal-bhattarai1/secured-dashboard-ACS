@@ -3,6 +3,7 @@ monitoring/views.py - admin panel (security monitor, users, events,
 honeypot) and safe error pages. Every admin page requires a permission from
 accounts/permissions.py (role-based access control).
 """
+import ipaddress
 from datetime import timedelta
 
 from django.conf import settings
@@ -33,12 +34,12 @@ from .utils import get_client_ip
 User = get_user_model()
 
 
-def admin_required(view):
-    """Kept for older imports: the security monitor needs the "monitor.view" permission."""
-    return permission_required("monitor.view")(view)
+def _last_event_id():
+    """Newest event on the page, so the live feed asks only for later ones."""
+    return SecurityEvent.objects.order_by("-id").values_list("id", flat=True).first() or 0
 
 
-@admin_required
+@permission_required("monitor.view")
 @require_GET
 def dashboard(request):
     now = timezone.now()
@@ -46,7 +47,7 @@ def dashboard(request):
     context = {
         "stats": _stats_24h(now),
         "recent_events": SecurityEvent.objects.all()[:25],
-        "last_id": SecurityEvent.objects.order_by("-id").values_list("id", flat=True).first() or 0,
+        "last_id": _last_event_id(),
         "blocked": BlockedIP.objects.filter(blocked_until__gt=now),
         "top_ips": (last24.filter(event_type="login_failed").exclude(ip_address=None)
                     .values("ip_address").annotate(n=Count("id")).order_by("-n")[:5]),
@@ -54,7 +55,7 @@ def dashboard(request):
     return render(request, "monitoring/dashboard.html", context)
 
 
-@admin_required
+@permission_required("monitor.view")
 @require_GET
 def stats_api(request):
     """JSON for the Chart.js charts (fetched by static/js/dashboard.js - same origin only, see CSP connect-src)."""
@@ -91,6 +92,12 @@ def unblock_ip(request, pk):
     return redirect("monitoring:honeypot" if request.POST.get("next") == "honeypot" else "monitoring:dashboard")
 
 
+def _refuse(request, message, back):
+    """Show an error message and go back; nothing is changed."""
+    messages.error(request, message)
+    return back
+
+
 # Lengths an admin can pick when blocking an IP by hand (hours -> label).
 MANUAL_BLOCK_HOURS = {1: "1 hour", 24: "24 hours", 168: "7 days", 720: "30 days"}
 
@@ -99,52 +106,50 @@ MANUAL_BLOCK_HOURS = {1: "1 hour", 24: "24 hours", 168: "7 days", 720: "30 days"
 @require_POST   # SECURITY: POST-only, so CSRF-protected
 def block_ip_manual(request):
     """Block an IP from the Honeypot page: every request from it gets 403 until the block ends."""
-    import ipaddress
+    back = redirect("monitoring:honeypot")
     try:
         ip = str(ipaddress.ip_address(request.POST.get("ip", "").strip()))
     except ValueError:
-        messages.error(request, "That is not a valid IP address.")
-        return redirect("monitoring:honeypot")
+        return _refuse(request, "That is not a valid IP address.", back)
     try:
         hours = int(request.POST.get("hours", "24"))
     except ValueError:
         hours = 0
     if hours not in MANUAL_BLOCK_HOURS:
-        messages.error(request, "Choose a block length from the list.")
-        return redirect("monitoring:honeypot")
+        return _refuse(request, "Choose a block length from the list.", back)
     # SECURITY: blocking your own address would lock every admin on it out of the panel.
     if ip == get_client_ip(request):
-        messages.error(request, f"{ip} is the address you are using now. Blocking it would lock you out.")
-        return redirect("monitoring:honeypot")
+        return _refuse(request, f"{ip} is the address you are using now. Blocking it would lock you out.", back)
     block_ip(ip, f"Honeypot: blocked by admin {request.user.username}", seconds=hours * 3600)
     log_event(request, "ip_blocked_by_admin", username=request.user.username, severity="warning",
               blocked_ip=ip, hours=hours)
     messages.success(request, f"{ip} blocked for {MANUAL_BLOCK_HOURS[hours]}. It can no longer open any page.")
-    return redirect("monitoring:honeypot")
+    return back
 
 
 def _stats_24h(now):
     """Counters for the monitor and honeypot pages. Polled every few seconds by the live feed,
-    so the event counts come from ONE aggregate query rather than one query each."""
-    day = Q(timestamp__gte=now - timedelta(hours=24))
-    stats = SecurityEvent.objects.aggregate(
-        logins_ok=Count("id", filter=day & Q(event_type="login_success")),
-        logins_failed=Count("id", filter=day & Q(event_type="login_failed")),
-        registrations=Count("id", filter=day & Q(event_type="registration_success")),
-        lockouts=Count("id", filter=day & Q(event_type="account_locked")),
-        alerts=Count("id", filter=day & Q(severity="critical")),
-        hp_hits=Count("id", filter=day & Q(event_type__in=HONEYPOT_EVENTS)),
-        hp_logins=Count("id", filter=day & Q(event_type="honeypot_trap_login")),
-        hp_form=Count("id", filter=day & Q(event_type="honeypot_triggered")),
-        hp_total=Count("id", filter=Q(event_type__in=HONEYPOT_EVENTS)),
+    so the 24-hour counts come from ONE aggregate query, limited by a WHERE on the timestamp
+    index to the last day's rows (without it every poll scanned the whole log). The all-time
+    honeypot total is a separate count answered from the event_type index."""
+    stats = SecurityEvent.objects.filter(timestamp__gte=now - timedelta(hours=24)).aggregate(
+        logins_ok=Count("id", filter=Q(event_type="login_success")),
+        logins_failed=Count("id", filter=Q(event_type="login_failed")),
+        registrations=Count("id", filter=Q(event_type="registration_success")),
+        lockouts=Count("id", filter=Q(event_type="account_locked")),
+        alerts=Count("id", filter=Q(severity="critical")),
+        hp_hits=Count("id", filter=Q(event_type__in=HONEYPOT_EVENTS)),
+        hp_logins=Count("id", filter=Q(event_type="honeypot_trap_login")),
+        hp_form=Count("id", filter=Q(event_type="honeypot_triggered")),
     )
+    stats["hp_total"] = SecurityEvent.objects.filter(event_type__in=HONEYPOT_EVENTS).count()
     stats["blocked_ips"] = BlockedIP.objects.filter(blocked_until__gt=now).count()
     return stats
 
 
 def _event_json(e):
     local = timezone.localtime(e.timestamp)
-    return {"id": e.id, "time": local.strftime("%H:%M:%S"), "date": local.strftime("%-d %b"),
+    return {"id": e.id, "time": local.strftime("%H:%M:%S"), "date": f"{local.day} {local:%b}",
             "severity": e.severity, "type": e.event_type, "label": event_label(e.event_type),
             "username": e.username, "ip": e.ip_address or "", "path": e.path,
             "details": details_text(e.details), "admin_test": e.details.get("admin_test") == "yes"}
@@ -204,16 +209,12 @@ def users_list(request):
     if role in ("user", "admin"):
         users = users.filter(role=role)
     now = timezone.now()
-    if status == "active":
-        users = users.filter(is_active=True)
-    elif status == "inactive":
-        users = users.filter(is_active=False)
-    elif status == "locked":
-        users = users.filter(locked_until__gt=now)
-    elif status == "2fa":
-        users = users.filter(totp_enabled=True)
-    elif status == "no2fa":
-        users = users.filter(totp_enabled=False)
+    by_status = {
+        "active": Q(is_active=True), "inactive": Q(is_active=False), "locked": Q(locked_until__gt=now),
+        "2fa": Q(totp_enabled=True), "no2fa": Q(totp_enabled=False),
+    }
+    if status in by_status:
+        users = users.filter(by_status[status])
     page, qs = _page(request, users, 25)
     totals = User.objects.aggregate(
         total=Count("id"), admins=Count("id", filter=Q(role="admin") | Q(is_superuser=True)),
@@ -223,14 +224,22 @@ def users_list(request):
         "page": page, "qs": qs, "q": q, "role": role, "status": status, "totals": totals, "now": now})
 
 
+# Events that record the user an admin acted on in details["target"].
+TARGET_EVENTS = ("admin_viewed_user", "admin_user_action")
+
+
 @permission_required("users.view_all")
 @require_GET
 def user_detail(request, pk):
     target = get_object_or_404(User, pk=pk)
     # SECURITY/GDPR: viewing someone's personal data is itself audited.
     log_event(request, "admin_viewed_user", username=request.user.username, target=target.username)
-    events = SecurityEvent.objects.filter(
-        Q(username__iexact=target.username) | Q(details__target=target.username))[:50]
+    # Their own events, plus admin actions ON them, newest 50. Two separate queries, each on its own
+    # index (an OR of the two can make the database scan the whole log), merged here.
+    own = SecurityEvent.objects.for_username(target.username)[:50]
+    acted_on = SecurityEvent.objects.filter(event_type__in=TARGET_EVENTS, details__target=target.username)[:50]
+    events = sorted({e.id: e for e in [*own, *acted_on]}.values(),
+                    key=lambda e: (e.timestamp, e.id), reverse=True)[:50]
     return render(request, "monitoring/user_detail.html", {
         "target": target,
         "events": events,
@@ -263,20 +272,16 @@ def user_action(request, pk):
     action = request.POST.get("action", "")
     back = redirect("monitoring:user_detail", pk=target.pk)
     if action not in USER_ACTIONS:
-        messages.error(request, "Unknown action.")
-        return back
+        return _refuse(request, "Unknown action.", back)
     # SECURITY: an admin cannot change their OWN account here (no accidental
     # self-lockout, and a hijacked admin session cannot quietly cover itself).
     if target.pk == request.user.pk:
-        messages.error(request, "You cannot change your own account from the admin panel.")
-        return back
+        return _refuse(request, "You cannot change your own account from the admin panel.", back)
     removes_admin = action in ("make_user", "deactivate") and target.is_admin
     if removes_admin and _active_admins() <= 1:
-        messages.error(request, "This is the last active admin - promote someone else first.")
-        return back
+        return _refuse(request, "This is the last active admin - promote someone else first.", back)
     if action == "make_user" and target.is_superuser:
-        messages.error(request, "Superusers are always admins. Change this in the Django admin.")
-        return back
+        return _refuse(request, "Superusers are always admins. Change this in the Django admin.", back)
 
     if action == "make_admin":
         target.role = User.Role.ADMIN
@@ -303,6 +308,34 @@ def user_action(request, pk):
               target=target.username, action=action)
     messages.success(request, f"{target.username}: {USER_ACTIONS[action]}.")
     return back
+
+
+@permission_required("users.manage")
+@require_POST   # SECURITY: POST-only, so CSRF-protected
+def delete_user(request, pk):
+    """
+    Permanently delete an account. Its password history and backup codes go with it (CASCADE);
+    invitations it sent are kept (invited_by -> NULL). The audit log keeps every past event,
+    because events store the username as text, not a link to the account.
+    """
+    target = get_object_or_404(User, pk=pk)
+    back = redirect("monitoring:user_detail", pk=target.pk)
+    # SECURITY: same guards as the other user actions.
+    if target.pk == request.user.pk:
+        return _refuse(request, "You cannot delete your own account from the admin panel.", back)
+    if target.is_superuser:
+        return _refuse(request, "Superusers can only be deleted in the Django admin.", back)
+    if target.is_admin and target.is_active and _active_admins() <= 1:
+        return _refuse(request, "This is the last active admin - promote someone else first.", back)
+    # Deleting cannot be undone, so the admin must type the username: no deleting by a stray click.
+    if request.POST.get("confirm_username", "").strip() != target.username:
+        return _refuse(request, f"Type the username {target.username} exactly to confirm the delete.", back)
+    username = target.username
+    target.delete()
+    log_event(request, "admin_user_deleted", username=request.user.username, severity="critical",
+              target=username, role=target.role)
+    messages.success(request, f"Account {username} deleted.")
+    return redirect("monitoring:users")
 
 
 @permission_required("users.manage")
@@ -380,15 +413,14 @@ def _event_types():
 def honeypot(request):
     config = HoneypotConfig.load()
     form = HoneypotConfigForm(request.POST or None, instance=config)
-    if request.method == "POST":
-        if form.is_valid():
-            config = form.save(commit=False)
-            config.updated_by = request.user.username
-            config.save()
-            log_event(request, "honeypot_settings_changed", username=request.user.username, severity="warning",
-                      changed=",".join(form.changed_data) or "none")
-            messages.success(request, "Honeypot settings saved.")
-            return redirect("monitoring:honeypot")
+    if request.method == "POST" and form.is_valid():
+        config = form.save(commit=False)
+        config.updated_by = request.user.username
+        config.save()
+        log_event(request, "honeypot_settings_changed", username=request.user.username, severity="warning",
+                  changed=",".join(form.changed_data) or "none")
+        messages.success(request, "Honeypot settings saved.")
+        return redirect("monitoring:honeypot")
     now = timezone.now()
     hits = SecurityEvent.objects.filter(event_type__in=HONEYPOT_EVENTS)
     return render(request, "monitoring/honeypot.html", {
@@ -396,7 +428,7 @@ def honeypot(request):
         "config": config,
         "stats": _stats_24h(now),
         "recent": hits[:25],
-        "last_id": SecurityEvent.objects.order_by("-id").values_list("id", flat=True).first() or 0,
+        "last_id": _last_event_id(),
         "top_ips": (hits.exclude(ip_address=None).values("ip_address").annotate(n=Count("id")).order_by("-n")[:8]),
         "top_usernames": (hits.filter(event_type="honeypot_trap_login").exclude(username="")
                           .values("username").annotate(n=Count("id")).order_by("-n")[:8]),
@@ -410,22 +442,24 @@ def honeypot(request):
 
 
 # ------------------------------------------------------------ error pages
+# SECURITY: generic error pages - no stack traces, versions or paths leak to the client.
+def _error_page(request, code, message):
+    return render(request, "monitoring/error.html", {"code": code, "message": message}, status=code)
+
+
 def csrf_failure(request, reason=""):
     """A failed CSRF check may mean a forged cross-site request - log it."""
     log_event(request, "csrf_failure", severity="warning", reason=reason)
-    return render(request, "monitoring/error.html",
-                  {"code": 403, "message": "Your form expired or the request was invalid. Reload the page and try again."},
-                  status=403)
+    return _error_page(request, 403, "Your form expired or the request was invalid. Reload the page and try again.")
 
 
-# SECURITY: generic error pages - no stack traces, versions or paths leak to the client.
 def error_403(request, exception=None):
-    return render(request, "monitoring/error.html", {"code": 403, "message": "Access denied."}, status=403)
+    return _error_page(request, 403, "Access denied.")
 
 
 def error_404(request, exception=None):
-    return render(request, "monitoring/error.html", {"code": 404, "message": "Page not found."}, status=404)
+    return _error_page(request, 404, "Page not found.")
 
 
 def error_500(request):
-    return render(request, "monitoring/error.html", {"code": 500, "message": "Something went wrong."}, status=500)
+    return _error_page(request, 500, "Something went wrong.")

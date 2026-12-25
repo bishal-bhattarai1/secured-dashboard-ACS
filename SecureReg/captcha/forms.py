@@ -1,27 +1,12 @@
 """
-captcha/forms.py - reusable anti-bot protection for any form.
+captcha/forms.py - anti-bot protection for any form. The form inherits
+BotProtectionMixin and calls self.clean_bot_protection() first in clean();
+its template includes captcha/widget.html.
 
-USAGE - a form only has to inherit the mixin and its template include the widget:
-
-    class MyForm(BotProtectionMixin):           # adds `captcha`, `website`, `form_ts`
-        ...
-        def clean(self):
-            self.clean_bot_protection()         # first, before any expensive work
-            return super().clean()
-
-    {% include "captcha/widget.html" %}
-
-Three layers, cheapest first:
-  1. HONEYPOT - a text field hidden with CSS. Humans never see it; naive
-     bots fill every input. Filled -> rejected and reported to the IDS.
-  2. TIMING - a signed timestamp of when the form was rendered. Submitting
-     in under FORM_MIN_FILL_SECONDS (3 s) is not humanly possible. Signed
-     with django.core.signing so a bot cannot forge an older value.
-  3. CAPTCHA - text / math / grid / slider challenge (service.py), carried by
-     CaptchaField and checked against the server-side record.
-
-All three run in clean_bot_protection(), called at the START of the form's
-clean(), so a bot never costs us a password hash.
+Three layers, cheapest first, before any password hashing:
+  1. HONEYPOT - a hidden field. Only bots fill it in.
+  2. TIMING   - a signed timestamp. Nobody fills a form in under 3 seconds.
+  3. CAPTCHA  - text / math / grid / slider challenge (service.py).
 """
 import time
 

@@ -23,6 +23,9 @@ EVENT_LABELS = {
     "password_changed": "Password changed",
     "password_change_failed": "Password change rejected",
     "password_expired": "Password expired",
+    "password_code_sent": "Password change code emailed",
+    "password_code_send_failed": "Password change code could not be sent",
+    "password_code_limit": "Too many password change codes requested",
     "2fa_enabled": "Two-factor turned on",
     "2fa_disabled": "Two-factor turned off",
     "2fa_disable_failed": "Two-factor removal refused",
@@ -44,6 +47,7 @@ EVENT_LABELS = {
     "unauthorised_dashboard_access": "Admin page refused",
     "admin_viewed_user": "Admin opened an account",
     "admin_user_action": "Admin changed an account",
+    "admin_user_deleted": "Admin deleted an account",
 }
 
 

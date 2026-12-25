@@ -157,7 +157,7 @@ class InvitationFlowTests(TestCase):
 
     def test_failed_email_leaves_no_valid_link(self):
         self.client.force_login(self.admin)
-        with mock.patch("accounts.invites.send_mail", side_effect=OSError("smtp down")):
+        with mock.patch("accounts.mailer.send_mail", side_effect=OSError("smtp down")):
             self.client.post(INVITE_PAGE, {"email": "x@gmail.com"})
         self.assertFalse(Invitation.objects.exists())
         self.assertTrue(SecurityEvent.objects.filter(event_type="invite_send_failed").exists())

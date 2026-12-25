@@ -1,4 +1,5 @@
 from datetime import timedelta
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -115,9 +116,11 @@ class LoginTests(TestCase):
         self.assertEqual(self.client.get(reverse("accounts:dashboard")).status_code, 302)
 
     def test_login_rate_limited(self):
-        for _ in range(10):
-            self.client.post(URL, {"username": "x", "password": "y"})
-        self.assertEqual(self.client.post(URL, {"username": "x", "password": "y"}).status_code, 429)
+        # Frozen clock: the limit counts per clock minute, which could otherwise roll over mid-test.
+        with mock.patch("accounts.ratelimit.time.time", return_value=1_800_000_000.0):
+            for _ in range(10):
+                self.client.post(URL, {"username": "x", "password": "y"})
+            self.assertEqual(self.client.post(URL, {"username": "x", "password": "y"}).status_code, 429)
 
     def test_dashboard_requires_login(self):
         resp = self.client.get(reverse("accounts:dashboard"))

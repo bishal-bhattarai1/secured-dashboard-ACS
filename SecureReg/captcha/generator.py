@@ -1,31 +1,16 @@
 """
-captcha/generator.py - renders CAPTCHA challenges with Pillow (bundled TTF font).
+captcha/generator.py - draws the CAPTCHA images with Pillow, on the SERVER, so
+the answer is never in the page.
 
-Four challenge types, all drawn on the SERVER so the answer never has to be
-in the page:
+  text   - 5 random characters (7 when hard), rotated, overlapping, with noise
+  math   - "7 + 4 x 2 = ?" as an image
+  grid   - 3x3 shapes: "Select all TRIANGLES". Answer = the tile numbers
+  slider - drag the puzzle piece into the gap. Answer = the gap's x position
 
-  text   - 5 random characters (7 when hard), each glyph a random size and
-           rotation, overlapping their neighbours, with noise lines, arcs,
-           dots and a sine-wave warp to break OCR character segmentation.
-  math   - "7 + 4 x 2 = ?" rendered as a lightly distorted image, so the
-           question cannot be read from the HTML. Easier for people who
-           struggle with distorted letters.
-  grid   - 3x3 tiles of generated shapes (circle, square, triangle, star) in
-           random colours, sizes and rotations over noisy backgrounds:
-           "Select all TRIANGLES". Answer = the sorted tile indices.
-  slider - random background with a puzzle-piece hole; the user drags the
-           piece into the gap. Answer = the hole's x position (checked with a
-           tolerance, see service.py).
+generate(kind, hard) returns (answer, payload with the PNG images).
 
-generate(kind, hard) returns (answer, payload) where payload is
-{"prompt", "alt", "image": PNG bytes, "piece": PNG bytes or None, ...}.
-
-SECURITY:
-- Every secret value (text, numbers, target shape, tile layout, hole
-  position) comes from `secrets` (the OS CSPRNG). Python's `random` is
-  predictable, so it is used ONLY for visual jitter, seeded from `secrets`.
-- The text alphabet omits look-alikes (0/O, 1/I/l): fewer human errors, and
-  still 32^5 ~ 33.5 million combinations (32^7 ~ 34 billion when hard).
+SECURITY: every answer comes from `secrets` (the OS CSPRNG). Python's `random`
+is predictable, so it is used only for visual jitter.
 """
 import io
 import math

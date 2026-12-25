@@ -218,17 +218,11 @@ class BackupCode(models.Model):
 
 class Invitation(models.Model):
     """
-    An admin's invitation for ONE email address. The link in the invitation
-    email is the only way to create an account (there is no public sign-up).
+    An admin's invitation for ONE email address - the only way to create an account.
 
-    SECURITY
-    - The link holds a random 256-bit token (`secrets`). Only its SHA-256 is
-      stored, so a database leak gives no usable links. (A fast hash is fine
-      here: the token is random, not a guessable password.)
-    - Single use, and it expires after INVITE_TTL_HOURS.
-    - A new invitation for the same address replaces the old one, so only the
-      newest link works. Deleting it (admin "Revoke") kills the link at once.
-    - The email is encrypted at rest, like User.email.
+    SECURITY: the link holds a random 256-bit token and only its SHA-256 is
+    stored. It works once, expires after INVITE_TTL_HOURS, and a newer
+    invitation to the same address (or "Revoke") cancels it.
     """
     email_encrypted = models.TextField(editable=False)
     email_index = models.CharField(max_length=64, db_index=True, editable=False)

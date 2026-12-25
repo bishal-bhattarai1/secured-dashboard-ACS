@@ -1,5 +1,3 @@
-import sqlite3
-
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import IntegrityError, connection, transaction
@@ -34,7 +32,7 @@ class UserModelTests(TestCase):
 
     def test_username_unique_case_insensitive_in_db(self):
         User.objects.create_user("alice", "a@example.com", STRONG_PASSWORD)
-        with self.assertRaises((IntegrityError, sqlite3.IntegrityError)), transaction.atomic():
+        with self.assertRaises(IntegrityError), transaction.atomic():
             User.objects.create(username="ALICE", email="b@example.com")
 
     def test_lookup_by_email(self):

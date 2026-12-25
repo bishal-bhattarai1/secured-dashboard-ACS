@@ -23,9 +23,9 @@ from monitoring.ids import ADMIN_ONLY_EVENTS
 from monitoring.models import SecurityEvent
 from monitoring.utils import get_client_ip
 
-from . import crypto, email_otp, invites, totp
+from . import crypto, email_otp, invites, password_code, totp
 from .forms import (Disable2FAForm, EmailCodeForm, InviteSignupForm, LoginForm, SecurePasswordChangeForm,
-                    TOTPCodeForm, create_verified_user)
+                    TOTPCodeForm, TOTPSetupForm, create_verified_user)
 from .models import BackupCode, Invitation, PasswordHistory
 from .password_strength import estimate_strength, load_wordlist
 from .ratelimit import rate_limit
@@ -66,12 +66,28 @@ def _complete_login(request, user, method):
     log_event(request, "login_success", username=user.username, method=method)
 
 
+def _matching_step(secret, code, last_step=0):
+    """Check a 2FA app code: the time-step it matches, or None (see accounts/totp.py)."""
+    return totp.verify(secret, code, last_used_step=last_step, window=settings.TOTP_VALID_WINDOW,
+                       period=settings.TOTP_PERIOD, digits=settings.TOTP_DIGITS)
+
+
 # ------------------------------------------------- sign-up by invitation
 def _back_to_signup(request):
     """Where to send someone whose sign-up step failed: their invitation's form, or sign-in."""
     if invites.current(request.session) is not None:
         return redirect("accounts:signup")
     return redirect("accounts:login")
+
+
+def _email_signup_code(request, email, username, code, event):
+    """Email a sign-up code and log it. If it fails, the next page says so and allows a resend."""
+    sent = email_otp.send_code_email(email, username, code)
+    log_event(request, event if sent else "registration_otp_send_failed", username=username,
+              severity="info" if sent else "warning")
+    if not sent:
+        email_otp.mark_send_failed(request.session)
+    return sent
 
 
 @require_GET
@@ -118,11 +134,7 @@ def signup(request):
             # entered (accounts/email_otp.py), proving the address is theirs.
             data = form.cleaned_data
             code = email_otp.start(request.session, data["username"], email, data["password1"], invitation.pk)
-            sent = email_otp.send_code_email(email, data["username"], code)
-            log_event(request, "registration_otp_sent" if sent else "registration_otp_send_failed",
-                      username=data["username"], severity="info" if sent else "warning")
-            if not sent:
-                email_otp.mark_send_failed(request.session)
+            _email_signup_code(request, email, data["username"], code, "registration_otp_sent")
             return redirect("accounts:verify_email")
         # Log the failure with field NAMES only - never the submitted values.
         log_event(request, "registration_failed", username=request.POST.get("username", ""),
@@ -134,6 +146,36 @@ OTP_ERRORS = {
     "wrong": "That code is not correct.",
     "code_expired": "That code has expired. Press \"Send a new code\".",
 }
+
+
+def _create_account(request, verified):
+    """The emailed code was right: create the account and use up the invitation."""
+    username = verified["username"]
+    try:
+        with transaction.atomic():
+            # The admin may have revoked the invitation while the code was pending.
+            invitation = Invitation.objects.select_for_update().filter(pk=verified["invite_id"]).first()
+            if invitation is None or not invitation.is_usable():
+                invites.forget(request.session)
+                log_event(request, "registration_failed", username=username, fields="invite")
+                messages.error(request, "Your invitation is no longer valid. Ask the administrator for a new one.")
+                return redirect("accounts:login")
+            create_verified_user(verified)
+            invitation.used_at = timezone.now()
+            invitation.used_by = username
+            invitation.save(update_fields=["used_at", "used_by"])
+    except IntegrityError:
+        # Someone else took the username/email while this code was pending.
+        log_event(request, "registration_failed", username=username, fields="race")
+        messages.error(request, "That username or email was registered by someone else meanwhile. "
+                                "Please choose another.")
+        return _back_to_signup(request)
+    invites.forget(request.session)
+    log_event(request, "email_verified", username=username)
+    log_event(request, "registration_success", username=username, invite=invitation.pk)
+    # No automatic sign-in: the person signs in normally (password + CAPTCHA).
+    messages.success(request, "Email verified and your account is ready. Sign in with your username and password.")
+    return redirect("accounts:login")
 
 
 @require_http_methods(["GET", "POST"])
@@ -151,33 +193,7 @@ def verify_email(request):
     if request.method == "POST" and form.is_valid():
         verified, reason = email_otp.verify(request.session, form.cleaned_data["code"])
         if verified:
-            try:
-                with transaction.atomic():
-                    # The admin may have revoked the invitation while the code was pending.
-                    invitation = Invitation.objects.select_for_update().filter(pk=verified["invite_id"]).first()
-                    if invitation is None or not invitation.is_usable():
-                        invites.forget(request.session)
-                        log_event(request, "registration_failed", username=verified["username"], fields="invite")
-                        messages.error(request, "Your invitation is no longer valid. Ask the administrator for a "
-                                                "new one.")
-                        return redirect("accounts:login")
-                    user = create_verified_user(verified)
-                    invitation.used_at = timezone.now()
-                    invitation.used_by = user.username
-                    invitation.save(update_fields=["used_at", "used_by"])
-            except IntegrityError:
-                # Someone else took the username/email while this code was pending.
-                log_event(request, "registration_failed", username=verified["username"], fields="race")
-                messages.error(request, "That username or email was registered by someone else meanwhile. "
-                                        "Please choose another.")
-                return _back_to_signup(request)
-            invites.forget(request.session)
-            log_event(request, "email_verified", username=user.username)
-            log_event(request, "registration_success", username=user.username, invite=invitation.pk)
-            # No automatic sign-in: the person signs in normally (password + CAPTCHA).
-            messages.success(request, "Email verified and your account is ready. Sign in with your username "
-                                      "and password.")
-            return redirect("accounts:login")
+            return _create_account(request, verified)
 
         log_event(request, "email_otp_failed", username=pending["username"], severity="warning", reason=reason)
         if reason in ("too_many_attempts", "expired"):
@@ -215,13 +231,8 @@ def resend_email_code(request):
             messages.warning(request, f"Please wait {email_otp.resend_wait(pending)} seconds before asking for "
                                       "a new code.")
         return redirect("accounts:verify_email")
-    sent = email_otp.send_code_email(pending["email"], pending["username"], code)
-    log_event(request, "registration_otp_resent" if sent else "registration_otp_send_failed",
-              username=pending["username"], severity="info" if sent else "warning")
-    if sent:
+    if _email_signup_code(request, pending["email"], pending["username"], code, "registration_otp_resent"):
         messages.success(request, "A new code has been sent. The old code no longer works.")
-    else:
-        email_otp.mark_send_failed(request.session)
     return redirect("accounts:verify_email")
 
 
@@ -240,22 +251,19 @@ def login_view(request):
     if request.user.is_authenticated:
         return redirect("accounts:dashboard")
     kind = _captcha_kind(request)
-    if request.method == "POST":
-        form = LoginForm(request.POST, request=request, captcha_kind=kind)
-        if form.is_valid():
-            user = form.user
-            if user.totp_enabled:
-                # Password OK but 2FA still required: do NOT log in yet. Store a
-                # short-lived "pending" marker, and rotate the session key.
-                request.session.cycle_key()
-                request.session["pending_2fa"] = {"uid": user.pk, "ts": int(time.time()), "attempts": 0,
-                                                  "next": _safe_next(request, "")}
-                log_event(request, "login_password_ok_2fa_pending", username=user.username)
-                return redirect("accounts:verify_2fa")
-            _complete_login(request, user, method="password")
-            return redirect(_safe_next(request))
-    else:
-        form = LoginForm(request=request, captcha_kind=kind)
+    form = LoginForm(request.POST if request.method == "POST" else None, request=request, captcha_kind=kind)
+    if request.method == "POST" and form.is_valid():
+        user = form.user
+        if user.totp_enabled:
+            # Password OK but 2FA still required: do NOT log in yet. Store a
+            # short-lived "pending" marker, and rotate the session key.
+            request.session.cycle_key()
+            request.session["pending_2fa"] = {"uid": user.pk, "ts": int(time.time()), "attempts": 0,
+                                              "next": _safe_next(request, "")}
+            log_event(request, "login_password_ok_2fa_pending", username=user.username)
+            return redirect("accounts:verify_2fa")
+        _complete_login(request, user, method="password")
+        return redirect(_safe_next(request))
     return render(request, "accounts/login.html", {"form": form, "captcha_kind": kind,
                                                    "next": request.GET.get("next", "")})
 
@@ -280,9 +288,7 @@ def verify_2fa(request):
     if request.method == "POST" and form.is_valid():
         code = form.cleaned_data["code"].strip()
         secret = crypto.decrypt(user.totp_secret_encrypted)
-        step = totp.verify(secret, code, last_used_step=user.totp_last_used_step,
-                           window=settings.TOTP_VALID_WINDOW, period=settings.TOTP_PERIOD,
-                           digits=settings.TOTP_DIGITS)
+        step = _matching_step(secret, code, user.totp_last_used_step)
         method = None
         if step is not None:
             user.totp_last_used_step = step   # replay protection
@@ -328,7 +334,7 @@ def dashboard(request):
     # SECURITY: honeypot and IDS records are for admins only. An attacker typing
     # this username into a decoy login is logged under the username, but the
     # user must not see trap details (and so cannot learn how the traps work).
-    activity = (SecurityEvent.objects.filter(username__iexact=request.user.username)
+    activity = (SecurityEvent.objects.for_username(request.user.username)
                 .exclude(event_type__in=ADMIN_ONLY_EVENTS)[:12])
     return render(request, "accounts/dashboard.html", {
         "activity": activity,
@@ -340,7 +346,10 @@ def dashboard(request):
 @require_http_methods(["GET", "POST"])
 @rate_limit("change_password", methods=("POST",))
 def change_password(request):
-    form = SecurePasswordChangeForm(request.user, request.POST or None)
+    # A live emailed code switches the page to the code box, unless the user goes back to the password.
+    code_mode = (password_code.load(request.session, request.user) is not None
+                 and request.GET.get("use") != "password")
+    form = SecurePasswordChangeForm(request.user, request.POST or None, session=request.session, code_mode=code_mode)
     if request.method == "POST":
         previous_hash = request.user.password
         if form.is_valid():
@@ -351,12 +360,44 @@ def change_password(request):
             # update_session_auth_hash keeps only THIS session logged in.
             update_session_auth_hash(request, user)
             request.session.cycle_key()
-            log_event(request, "password_changed", username=user.username)
+            password_code.clear(request.session)   # single use
+            log_event(request, "password_changed", username=user.username,
+                      method="email_code" if form.used_code else "old_password")
             messages.success(request, "Password changed. All other sessions have been signed out.")
             return redirect("accounts:dashboard")
         log_event(request, "password_change_failed", username=request.user.username, severity="warning",
                   fields=",".join(sorted(form.errors.keys())))
-    return render(request, "accounts/change_password.html", {"form": form})
+    return render(request, "accounts/change_password.html", {
+        "form": form,
+        "code_minutes_left": password_code.minutes_left(request.session, request.user),
+        "resend_wait": password_code.resend_wait(request.session, request.user),
+        "masked_email": email_otp.mask_email(request.user.email) if request.user.email else "",
+    })
+
+
+@login_required
+@require_POST
+@rate_limit("password_code")
+def send_password_code(request):
+    """Forgot the current password: email a code that can be typed in its place."""
+    user = request.user
+    wait = password_code.resend_wait(request.session, user)
+    if not user.email:
+        messages.error(request, "Your account has no email address, so a code cannot be sent. Ask an administrator.")
+    elif wait > 0:
+        messages.warning(request, f"Please wait {wait} seconds before asking for a new code.")
+    elif not password_code.may_send(user):
+        log_event(request, "password_code_limit", username=user.username, severity="warning")
+        messages.error(request, "Too many codes requested. Please try again in an hour.")
+    else:
+        code = password_code.start(request.session, user)
+        sent = password_code.send_email(user, code)
+        log_event(request, "password_code_sent" if sent else "password_code_send_failed", username=user.username,
+                  severity="info" if sent else "warning")
+        if not sent:   # when it was sent, the page itself says so next to the code box
+            password_code.clear(request.session)
+            messages.error(request, "We could not send the email. Please try again.")
+    return redirect("accounts:change_password")
 
 
 # -------------------------------------------------------------------- 2FA
@@ -376,10 +417,9 @@ def setup_2fa(request):
     else:
         secret = crypto.decrypt(enc)
 
-    form = TOTPCodeForm(request.POST or None)
+    form = TOTPSetupForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
-        step = totp.verify(secret, form.cleaned_data["code"], window=settings.TOTP_VALID_WINDOW,
-                           period=settings.TOTP_PERIOD, digits=settings.TOTP_DIGITS)
+        step = _matching_step(secret, form.cleaned_data["code"])
         if step is not None:
             user.totp_secret_encrypted = crypto.encrypt(secret)
             user.totp_enabled = True
@@ -396,8 +436,9 @@ def setup_2fa(request):
     uri = totp.provisioning_uri(secret, user.username, settings.TOTP_ISSUER, settings.TOTP_DIGITS, settings.TOTP_PERIOD)
     qr = segno.make(uri, error="m").svg_data_uri(scale=5, border=2)
     # Secret shown in groups of 4 for manual entry if the QR cannot be scanned.
-    pretty = " ".join(secret[i:i + 4] for i in range(0, len(secret), 4))
-    return render(request, "accounts/setup_2fa.html", {"enabled": False, "qr": qr, "secret": pretty, "form": form})
+    groups = [secret[i:i + 4] for i in range(0, len(secret), 4)]
+    return render(request, "accounts/setup_2fa.html", {"enabled": False, "qr": qr, "secret": " ".join(groups),
+                                                       "secret_groups": groups, "form": form})
 
 
 @login_required
@@ -409,8 +450,7 @@ def disable_2fa(request):
     ok = False
     if form.is_valid() and user.totp_enabled and user.check_password(form.cleaned_data["password"]):
         secret = crypto.decrypt(user.totp_secret_encrypted)
-        ok = totp.verify(secret, form.cleaned_data["code"], last_used_step=user.totp_last_used_step,
-                         window=settings.TOTP_VALID_WINDOW) is not None
+        ok = _matching_step(secret, form.cleaned_data["code"], user.totp_last_used_step) is not None
     if ok:
         user.totp_enabled = False
         user.totp_secret_encrypted = ""

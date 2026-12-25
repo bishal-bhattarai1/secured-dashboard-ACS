@@ -59,6 +59,23 @@
   </section>
 </div>
 
+{% if not is_self and not target.is_superuser %}
+<section class="panel">
+  <h2>Delete account</h2>
+  <p>Permanently removes <strong>{{ target.username }}</strong>, with its password history, 2FA and backup codes.
+    This cannot be undone. Their past activity stays in the audit log. To only stop them signing in, use
+    <em>Deactivate account</em> instead.</p>
+  <form method="post" action="{% url 'monitoring:delete_user' target.pk %}">
+    {% csrf_token %}
+    <div class="field">
+      <label for="confirm_username">Type <code>{{ target.username }}</code> to confirm</label>
+      <input type="text" id="confirm_username" name="confirm_username" required autocomplete="off" spellcheck="false">
+    </div>
+    <button type="submit" class="btn btn-danger">Delete account permanently</button>
+  </form>
+</section>
+{% endif %}
+
 <section class="panel"><h2>Activity for this account</h2>
   <div class="table-wrap"><table>
     <thead><tr><th>Time</th><th>Event</th><th>By</th><th>IP</th><th>Details</th></tr></thead>

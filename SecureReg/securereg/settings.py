@@ -6,7 +6,7 @@ reason for it, so the whole security posture can be reviewed in one place.
 
 Secrets are NEVER hard-coded. They come from environment variables or the
 .env file (see .env.example). On first run, missing secrets are generated
-with a CSPRNG and written to .env so `python manage.py runserver` just works.
+with a CSPRNG and written to .env. The PostgreSQL login (DB_*) must be added by hand.
 """
 import base64
 import os
@@ -15,28 +15,20 @@ import sys
 from datetime import timedelta
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 ENV_FILE = BASE_DIR / ".env"
 
-
-# --------------------------------------------------------------------------
-# Secrets bootstrap
-# --------------------------------------------------------------------------
+# ---------- Secrets bootstrap ----------
 def _bootstrap_secrets():
     """
-    Load .env (python-dotenv) and generate any missing secret.
+    Load .env and generate any missing secret with the OS CSPRNG (`secrets`).
 
-    SECURITY:
-    - A hard-coded SECRET_KEY ends up in git history and is shared by every
-      copy of the project; anyone who knows it can forge session cookies,
-      password-reset tokens and other signed values.
-    - Values are generated with the `secrets` module (the OS CSPRNG), never
-      `random`, which is predictable.
-    - .env is listed in .gitignore and created with 0600 (owner-only) perms.
-    - Real environment variables take precedence over .env (load_dotenv does
-      not override), so production can inject secrets from a vault.
+    SECURITY: a hard-coded SECRET_KEY would be shared by every copy of the
+    project, and anyone who knows it can forge session cookies. .env is in
+    .gitignore. Real environment variables take precedence over .env.
     """
     first_run = not ENV_FILE.exists()
     load_dotenv(ENV_FILE)
@@ -82,10 +74,8 @@ DEBUG = env_bool("DEBUG", False)
 # (e.g. poisoned password-reset links, cache poisoning).
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
 
-# SECURITY: DEBUG pages list every URL of the site and show tracebacks. They are
-# acceptable only while the site can be reached from this machine alone. As
-# soon as ALLOWED_HOSTS lets other machines in (a network IP or a domain),
-# DEBUG is forced off, even if .env says DEBUG=True.
+# SECURITY: debug pages show every URL and traceback, so DEBUG is forced off as
+# soon as ALLOWED_HOSTS lets other machines in, even if .env says DEBUG=True.
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
 if DEBUG and not set(ALLOWED_HOSTS) <= _LOCAL_HOSTS:
     import warnings
@@ -96,10 +86,7 @@ if DEBUG and not set(ALLOWED_HOSTS) <= _LOCAL_HOSTS:
 # HTTPS-only features. Off for local `runserver` (plain HTTP), on in production.
 USE_HTTPS = env_bool("USE_HTTPS", False)
 
-
-# --------------------------------------------------------------------------
-# Applications & middleware
-# --------------------------------------------------------------------------
+# ---------- Applications & middleware ----------
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -152,10 +139,38 @@ TEMPLATES = [
     },
 ]
 
+# ---------- Database (PostgreSQL) ----------
+def _add_libpq_to_path():
+    """
+    Let psycopg find libpq.dll on Windows. PostgreSQL's installer does not add
+    its bin folder to PATH. DB_LIBPQ_DIR overrides the automatic search.
+    """
+    folder = os.environ.get("DB_LIBPQ_DIR", "").strip()
+    if not folder and sys.platform == "win32":
+        root = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "PostgreSQL"
+        found = [p.parent for p in root.glob("*/bin/libpq.dll") if p.parent.parent.name.isdigit()]
+        if found:
+            folder = str(max(found, key=lambda p: int(p.parent.name)))   # newest version
+    if folder:
+        os.environ["PATH"] = folder + os.pathsep + os.environ.get("PATH", "")
+
+
+_add_libpq_to_path()
+
+# SECURITY: the credentials come from .env, and there is no default password and
+# no silent fallback to another database: a missing value stops the start-up.
+_missing_db = [k for k in ("DB_NAME", "DB_USER", "DB_PASSWORD") if not os.environ.get(k)]
+if _missing_db:
+    raise ImproperlyConfigured(f"Database settings missing from .env: {', '.join(_missing_db)} (see .env.example).")
+
 DATABASES = {
     "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": os.environ["DB_NAME"],
+        "USER": os.environ["DB_USER"],
+        "PASSWORD": os.environ["DB_PASSWORD"],
+        "HOST": os.environ.get("DB_HOST", "localhost"),
+        "PORT": os.environ.get("DB_PORT", "5432"),
         # The Django ORM always uses parameterised queries -> no SQL injection.
     }
 }
@@ -172,10 +187,7 @@ LOGIN_URL = "accounts:login"
 LOGIN_REDIRECT_URL = "accounts:dashboard"
 LOGOUT_REDIRECT_URL = "accounts:login"
 
-
-# --------------------------------------------------------------------------
-# Password hashing
-# --------------------------------------------------------------------------
+# ---------- Password hashing ----------
 # SECURITY: the FIRST hasher is used for new passwords. Hashes made by any
 # hasher further down the list are still accepted at login and Django then
 # upgrades them automatically to the first one (transparent migration).
@@ -186,7 +198,7 @@ PASSWORD_HASHERS = [
 ]
 
 # Argon2id cost parameters (used by the custom hasher). Above the OWASP
-# minimum (m=19 MiB, t=2, p=1). Tune with `python benchmark.py`.
+# minimum (m=19 MiB, t=2, p=1).
 ARGON2_TIME_COST = 3
 ARGON2_MEMORY_COST = 64 * 1024   # KiB = 64 MiB
 ARGON2_PARALLELISM = 4
@@ -197,10 +209,7 @@ TESTING = len(sys.argv) > 1 and sys.argv[1] == "test"
 if TESTING:
     ARGON2_TIME_COST, ARGON2_MEMORY_COST, ARGON2_PARALLELISM = 1, 1024, 1
 
-
-# --------------------------------------------------------------------------
-# Password policy (Django validators + custom ones)
-# --------------------------------------------------------------------------
+# ---------- Password policy (Django validators + custom ones) ----------
 # SECURITY: follows NIST SP 800-63B - length + blocklist + strength estimate
 # instead of arbitrary composition rules that users satisfy with "Password1!".
 PASSWORD_MIN_LENGTH = 12
@@ -214,10 +223,7 @@ PASSWORD_MIN_AGE = timedelta(hours=24)        # stops cycling through the histor
 COMMON_PASSWORDS_FILE = BASE_DIR / "data" / "common_passwords.txt"
 HIBP_CHECK_ENABLED = env_bool("HIBP_CHECK_ENABLED", False)   # Have I Been Pwned k-anonymity check (needs internet)
 
-# These run on EVERY password set through Django: registration
-# (InviteSignupForm.clean -> validate_password), password change
-# (PasswordChangeForm), the admin and `createsuperuser`. The browser meter
-# is only a preview - the server always re-validates here.
+# These run on EVERY password: sign-up, password change, the admin and `createsuperuser`.
 AUTH_PASSWORD_VALIDATORS = [
     # --- Django built-ins ---
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
@@ -241,19 +247,12 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "accounts.validators.BreachedPasswordValidator"},
 ]
 
-
-# --------------------------------------------------------------------------
-# Account lockout, rate limiting, intrusion detection
-# --------------------------------------------------------------------------
+# ---------- Account lockout, rate limiting, intrusion detection ----------
 LOCKOUT_THRESHOLD = 5             # failed logins before the account locks
 LOCKOUT_BASE_SECONDS = 60         # 1 min, doubling each time (exponential back-off)
 LOCKOUT_MAX_SECONDS = 60 * 60     # capped so attackers cannot lock a user out forever
 
-# --------------------------------------------------------------------------
-# DEMO_MODE (DEMO_MODE=True in .env) - short timings for a video demonstration
-# --------------------------------------------------------------------------
-# Passwords expire after 3 minutes (banner in the last minute), can be changed
-# again at once, and a lockout lasts exactly 1 minute (no exponential growth).
+# ---------- DEMO_MODE (DEMO_MODE=True in .env) - short timings for a video demonstration ----------
 # NEVER enable on a real deployment - a red banner on every page says it is on.
 DEMO_MODE = env_bool("DEMO_MODE", False)
 if DEMO_MODE:
@@ -272,6 +271,7 @@ RATE_LIMITS = {
     "verify_email": (10, 60),
     "resend_otp": (3, 60),
     "change_password": (5, 60),
+    "password_code": (5, 60),      # "email me a code" on the change-password page
     "captcha": (30, 60),
     "strength_api": (60, 60),
 }
@@ -293,10 +293,7 @@ TRUSTED_PROXY_COUNT = int(os.environ.get("TRUSTED_PROXY_COUNT", "0"))
 # process; switch to Redis/Memcached when running multiple workers.
 CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "securereg"}}
 
-
-# --------------------------------------------------------------------------
-# CAPTCHA
-# --------------------------------------------------------------------------
+# ---------- CAPTCHA ----------
 CAPTCHA_DEFAULT_TYPE = "text"         # text | math | grid | slider (users switch with tabs)
 CAPTCHA_LENGTH = 5                    # characters in a text challenge
 CAPTCHA_HARD_LENGTH = 7               # ...after CAPTCHA_HARD_AFTER_FAILURES failures (also noisier)
@@ -309,10 +306,7 @@ CAPTCHA_SLIDER_MIN_MOVES = 5          # pointer-move events during the drag
 CAPTCHA_FONT = BASE_DIR / "static" / "fonts" / "DejaVuSans-Bold.ttf"
 FORM_MIN_FILL_SECONDS = 3             # bots submit forms faster than any human
 
-
-# --------------------------------------------------------------------------
-# Email verification at sign-up (accounts/email_otp.py)
-# --------------------------------------------------------------------------
+# ---------- Email verification at sign-up (accounts/email_otp.py) ----------
 EMAIL_OTP_LENGTH = 6
 EMAIL_OTP_TTL_SECONDS = 10 * 60             # a code works for 10 minutes
 EMAIL_OTP_MAX_ATTEMPTS = 5                  # wrong codes before the sign-up is discarded
@@ -320,14 +314,16 @@ EMAIL_OTP_RESEND_COOLDOWN_SECONDS = 60      # wait between "Send a new code"
 EMAIL_OTP_MAX_RESENDS = 3                   # stops the form being used to spam a mailbox
 PENDING_REGISTRATION_TTL_SECONDS = 30 * 60  # unverified sign-ups are forgotten after 30 min
 
+# Emailed code in place of a forgotten current password (accounts/password_code.py).
+# Code length, lifetime, attempts and cooldown are the EMAIL_OTP_* values above.
+PASSWORD_CODE_MAX_SENDS = 3                 # per account...
+PASSWORD_CODE_WINDOW_SECONDS = 60 * 60      # ...per hour
+
 # Sign-up is by admin invitation only (accounts.models.Invitation).
 INVITE_TTL_HOURS = 48                       # an invitation link works for 2 days, once
 
-# Outgoing email. With EMAIL_HOST_USER + EMAIL_HOST_PASSWORD in .env, mail is
-# sent through Gmail's SMTP server (STARTTLS on port 587). The password must
-# be a Gmail APP PASSWORD (Google account -> Security -> 2-Step Verification
-# -> App passwords), never the normal Gmail password.
-# Without them, emails are printed in the runserver terminal instead.
+# Outgoing email through Gmail, using an APP PASSWORD (never the normal one).
+# Without these two values, emails are printed in the runserver terminal.
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "").strip()
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "").replace(" ", "")
 if EMAIL_HOST_USER and EMAIL_HOST_PASSWORD:
@@ -341,10 +337,7 @@ else:
     EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
     DEFAULT_FROM_EMAIL = "SecureReg <no-reply@securereg.local>"
 
-
-# --------------------------------------------------------------------------
-# Two-factor authentication (TOTP, RFC 6238)
-# --------------------------------------------------------------------------
+# ---------- Two-factor authentication (TOTP, RFC 6238) ----------
 TOTP_ISSUER = "SecureReg"
 TOTP_DIGITS = 6
 TOTP_PERIOD = 30
@@ -352,10 +345,7 @@ TOTP_VALID_WINDOW = 1                 # accept +/- one 30 s step of clock drift
 TOTP_BACKUP_CODE_COUNT = 8
 PENDING_2FA_TTL_SECONDS = 300         # password-verified-but-no-2FA state expires
 
-
-# --------------------------------------------------------------------------
-# Sessions & cookies
-# --------------------------------------------------------------------------
+# ---------- Sessions & cookies ----------
 SESSION_COOKIE_NAME = "securereg_sid"     # do not advertise the framework
 SESSION_COOKIE_HTTPONLY = True            # JavaScript (and therefore XSS) cannot read it
 SESSION_COOKIE_SAMESITE = "Strict"        # not sent on cross-site requests (CSRF defence-in-depth)
@@ -369,10 +359,7 @@ CSRF_COOKIE_SAMESITE = "Strict"
 CSRF_COOKIE_SECURE = USE_HTTPS
 CSRF_FAILURE_VIEW = "monitoring.views.csrf_failure"   # log CSRF failures as security events
 
-
-# --------------------------------------------------------------------------
-# HTTP security headers (SecurityMiddleware + custom middleware)
-# --------------------------------------------------------------------------
+# ---------- HTTP security headers (SecurityMiddleware + custom middleware) ----------
 SECURE_CONTENT_TYPE_NOSNIFF = True            # stop MIME sniffing of uploads/responses
 SECURE_REFERRER_POLICY = "same-origin"        # do not leak URLs to other sites
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
@@ -383,9 +370,7 @@ SECURE_HSTS_INCLUDE_SUBDOMAINS = USE_HTTPS
 SECURE_HSTS_PRELOAD = USE_HTTPS
 
 # SECURITY: strict Content-Security-Policy. No 'unsafe-inline', so injected
-# <script> tags and inline event handlers will not execute. All JS and CSS
-# are external files served from our own origin (Chart.js is stored locally,
-# no CDN - a compromised CDN could otherwise serve malicious code).
+# <script> tags and inline handlers do not run. All JS and CSS is our own.
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
     "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; "
@@ -400,10 +385,7 @@ DATA_UPLOAD_MAX_NUMBER_FIELDS = 50
 # own, but it removes it from automated scans of /admin/.
 ADMIN_URL = os.environ.get("DJANGO_ADMIN_URL", "secure-admin/")
 
-
-# --------------------------------------------------------------------------
-# Static files, i18n
-# --------------------------------------------------------------------------
+# ---------- Static files, i18n ----------
 STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
@@ -422,10 +404,7 @@ USE_I18N = True
 USE_TZ = True
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-
-# --------------------------------------------------------------------------
-# Logging - security events go to logs/security.log as JSON lines
-# --------------------------------------------------------------------------
+# ---------- Logging - security events go to logs/security.log as JSON lines ----------
 LOG_DIR = BASE_DIR / "logs"
 LOG_DIR.mkdir(exist_ok=True)
 

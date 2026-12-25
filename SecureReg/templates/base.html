@@ -15,21 +15,27 @@
   {% block shell %}
   <header class="topbar">
     {% include "partials/brand.html" %}
-    <nav class="nav" aria-label="Main">
-      {% if user.is_authenticated %}
-        {% url 'accounts:dashboard' as u_dash %}{% url 'accounts:setup_2fa' as u_2fa %}{% url 'accounts:change_password' as u_pw %}
+    {% if user.is_authenticated %}
+      {% url 'accounts:dashboard' as u_dash %}{% url 'accounts:setup_2fa' as u_2fa %}{% url 'accounts:change_password' as u_pw %}
+      <nav class="nav" aria-label="Main">
         <a href="{{ u_dash }}"{% if request.path == u_dash %} aria-current="page"{% endif %}>My account</a>
         <a href="{{ u_2fa }}"{% if request.path == u_2fa %} aria-current="page"{% endif %}>Two-factor</a>
         <a href="{{ u_pw }}"{% if request.path == u_pw %} aria-current="page"{% endif %}>Password</a>
         {% if user.is_admin %}<a class="nav-admin" href="{% url 'monitoring:dashboard' %}">Admin panel</a>{% endif %}
+      </nav>
+      <div class="nav-user">
+        <span class="nav-who" title="Signed in as {{ user.username }}">
+          <span class="nav-avatar" aria-hidden="true">{{ user.username|slice:":1"|upper }}</span>
+          <span class="nav-name"><span class="sr-only">Signed in as </span>{{ user.username }}</span>
+        </span>
         {# Logout is a POST form with a CSRF token - a GET link could be triggered cross-site. #}
         <form method="post" action="{% url 'accounts:logout' %}" class="inline-form">
-          {% csrf_token %}<button type="submit" class="btn btn-ghost">Sign out</button>
+          {% csrf_token %}<button type="submit" class="btn nav-signout">Sign out</button>
         </form>
-      {% else %}
-        <a href="{% url 'accounts:login' %}">Sign in</a>
-      {% endif %}
-    </nav>
+      </div>
+    {% else %}
+      <nav class="nav" aria-label="Main"><a href="{% url 'accounts:login' %}">Sign in</a></nav>
+    {% endif %}
   </header>
   {% include "partials/banners.html" %}
   <main id="main" class="container {% block container_class %}{% endblock %}">

@@ -13,6 +13,7 @@ urlpatterns = [
     path("users/", views.users_list, name="users"),
     path("users/<int:pk>/", views.user_detail, name="user_detail"),
     path("users/<int:pk>/action/", views.user_action, name="user_action"),
+    path("users/<int:pk>/delete/", views.delete_user, name="delete_user"),
     path("invitations/", views.invitations, name="invitations"),
     path("invitations/<int:pk>/revoke/", views.revoke_invite, name="revoke_invite"),
     path("events/", views.events_list, name="events"),
