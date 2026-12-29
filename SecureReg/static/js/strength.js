@@ -74,9 +74,11 @@
   // ---------- 3. Live strength meter ----------
   // Score 0-100 = effective bits of entropy (accounts/password_strength.py).
   var meter = document.getElementById("strength");
-  var fill = document.getElementById("strength-fill");
+  var bar = document.getElementById("strength-bar");
   var label = document.getElementById("strength-label");
   var bitsEl = document.getElementById("strength-bits");
+  var hint = document.getElementById("strength-hint");
+  var EMPTY_HINT = hint.textContent;
   var times = document.getElementById("strength-times");
   var warningsEl = document.getElementById("strength-warnings");
   var suggestionsEl = document.getElementById("strength-suggestions");
@@ -127,10 +129,14 @@
   function render(score, server) {
     var has = !!pw1.value;
     var lvl = server ? server.level : level(score);
-    fill.className = "strength-fill s" + lvl;
-    fill.style.width = (has ? Math.max(score, 4) : 0) + "%";   // CSSOM via JS is allowed by the CSP
-    label.textContent = has ? BANDS[lvl][1] : "Enter a password";
-    if (bitsEl) bitsEl.textContent = has ? score + "/100 · " + (server ? server.entropy_bits : score) + " bits" + (server ? "" : " (estimating…)") : "";
+    // Steps, a word, the entropy in bits and what to do next.
+    meter.dataset.level = has ? lvl : "";
+    Array.prototype.forEach.call(bar.children, function (step, i) { step.classList.toggle("on", has && i <= lvl); });
+    label.textContent = has ? BANDS[lvl][1] : "";
+    bitsEl.textContent = has ? Math.round(server ? server.entropy_bits : score) + " bits" : "";
+    if (!has) hint.textContent = EMPTY_HINT;
+    else if (lvl < 3) hint.textContent = "Keep going. It needs to reach Strong.";
+    else if (!server) hint.textContent = "Looking good.";
     if (!server) {
       if (!has) {
         meter.classList.remove("ok");
@@ -142,14 +148,20 @@
     // Say what is missing only while something is; "ok" also lights the step in rail.js.
     var passed = has && REQUIRED.every(function (rule) { return server.checklist[rule]; });
     meter.classList.toggle("ok", passed);
+    if (passed) hint.textContent = "Good to use.";
+    else if (lvl >= 3) hint.textContent = "Almost there. One thing to fix:";
     if (times) {
       times.hidden = !has;
       setText("crack-online", server.crack_times.online);
       setText("crack-offline-slow", server.crack_times.offline_slow);
       setText("crack-offline-fast", server.crack_times.offline_fast);
     }
-    fillList(warningsEl, has && !passed ? server.warnings : []);
-    fillList(suggestionsEl, has && !passed ? server.suggestions : []);
+    // One problem and one tip at a time. The tips start with the broken rules (length, username)
+    // and end with the general advice.
+    var rulesMet = server.checklist.length && server.checklist.no_username;
+    var tips = server.suggestions;
+    fillList(warningsEl, has && !passed ? server.warnings.slice(0, 1) : []);
+    fillList(suggestionsEl, has && !passed ? (rulesMet ? tips.slice(-1) : tips.slice(0, 1)) : []);
   }
 
   function csrfToken() {

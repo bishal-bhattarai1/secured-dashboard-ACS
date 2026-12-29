@@ -132,7 +132,7 @@ class PasswordAgeTests(TestCase):
         self.assertContains(resp, "incorrect")
         resp = self.client.post(reverse("accounts:change_password"),
                                 {"old_password": OLD, "new_password1": "Password2024!", "new_password2": "Password2024!"})
-        self.assertContains(resp, "too predictable")
+        self.assertContains(resp, "too easy to guess")
         resp = self.client.post(reverse("accounts:change_password"),
                                 {"old_password": OLD, "new_password1": OLD, "new_password2": OLD})
         self.assertContains(resp, "cannot reuse")

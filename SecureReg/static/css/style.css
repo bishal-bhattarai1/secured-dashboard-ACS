@@ -143,6 +143,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .error { color: var(--flare); font-size: var(--t-sm); font-weight: 500; }
 .password-wrap { position: relative; }
 .password-wrap input { padding-right: 4.5rem; }
+/* Edge adds its own eye icon; the Show button already does this. */
+input::-ms-reveal { display: none; }
 .toggle-password { position: absolute; right: .35rem; top: 50%; transform: translateY(-50%); border: 0;
   background: transparent; color: var(--accent); font: 600 var(--t-sm) var(--sans); cursor: pointer; padding: .35rem .55rem; }
 .password-tools { display: flex; align-items: center; gap: .75rem; margin: -.4rem 0 .7rem; flex-wrap: wrap; }
@@ -511,20 +513,19 @@ td code { color: var(--ink); }
 /* ===================================================== strength meter */
 .strength { margin: 0 0 1.25rem; padding: 1rem 1.1rem 1.1rem; background: var(--mist); border-radius: var(--r-md); }
 .strength-row { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; font-size: var(--t-sm); }
-.strength-label { font: 600 var(--t-md) var(--cond); white-space: nowrap; }
-.strength-bits { color: var(--muted); font-family: var(--mono); font-size: var(--t-xs); }
-/* The track leaves room under the bar for the "Minimum 60" mark. */
-.strength-track { position: relative; margin: .5rem 0 0; padding-bottom: 1.15rem; }
-.strength-bar { height: 8px; background: var(--paper); border-radius: 99px; overflow: hidden;
-  box-shadow: inset 0 0 0 1px var(--line); }
-.strength-fill { height: 100%; width: 0; background: var(--flare); border-radius: 99px; transition: width .3s, background-color .3s; }
-.strength-fill.s0 { background: #d8394a; } .strength-fill.s1 { background: #e2711d; }
-.strength-fill.s2 { background: var(--amber); } .strength-fill.s3 { background: #4f9a3c; } .strength-fill.s4 { background: var(--verified); }
-/* A tick through the bar at score 60, labelled underneath: the line a password has to cross. */
-.strength-goal { position: absolute; left: 60%; top: -3px; padding: 17px 0 0 .3rem; margin-left: -1px;
-  font-size: var(--t-xs); line-height: 1; color: var(--muted); white-space: nowrap; }
-.strength-goal::before { content: ""; position: absolute; left: 0; top: 0; width: 2px; height: 14px;
-  background: var(--ink); border-radius: 1px; }
+.strength { --level: var(--flare); }
+.strength[data-level="2"] { --level: var(--amber); }
+.strength[data-level="3"], .strength[data-level="4"] { --level: var(--verified); }
+.strength-title { font-weight: 500; }
+.strength-label { font-weight: 600; color: var(--level); white-space: nowrap; }
+.strength-result { display: inline-flex; align-items: baseline; gap: .6rem; }
+.strength-bits { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.strength-bar { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin: .55rem 0 0; }
+.strength-bar i { height: 6px; border-radius: 99px; background: var(--line); transition: background-color .25s; }
+.strength-bar i.on { background: var(--level); }
+.strength-hint { margin: .6rem 0 0; font-size: var(--t-sm); color: var(--muted); }
+.strength.ok .strength-hint { color: var(--verified); }
+.strength.ok .strength-hint::before { content: "\2713  "; font-weight: 600; }
 .crack-times { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin: .75rem 0 0; font-size: var(--t-xs); }
 .crack-times div { background: var(--paper); border-radius: var(--r-sm); padding: .45rem .6rem; }
 .crack-times dt { color: var(--muted); }

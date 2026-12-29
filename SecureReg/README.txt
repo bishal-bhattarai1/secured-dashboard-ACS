@@ -187,7 +187,8 @@ the reason beside it: securereg/settings.py
     normal way in.
 
 5.2 PASSWORDS
-  * 12 to 128 characters, with a strength score of at least 60 out of 100.
+  * 12 to 128 characters, and rated Strong or better. (Inside the code this
+    is a score of at least 60 out of 100.)
   * The score looks for real weaknesses: common words (also "P@ssw0rd"),
     keyboard runs (qwerty), sequences (abcd), repeats and years.
   * Refused: 10,000 common passwords, anything containing the username or

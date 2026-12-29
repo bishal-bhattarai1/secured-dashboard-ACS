@@ -73,13 +73,12 @@ class EntropyStrengthValidator:
         if result["score"] < self.min_score:
             tips = " ".join(result["warnings"][:2] + result["suggestions"][-1:])
             raise ValidationError(
-                f"Password is too predictable: {result['label']}, score {result['score']}/100 "
-                f"(at least {self.min_score} needed). {tips}",
+                f"This password is too easy to guess ({result['label'].lower()}). {tips}",
                 code="password_too_weak")
 
     def get_help_text(self):
-        return (f"Your password must score at least {self.min_score}/100 - no predictable patterns "
-                "(common words, keyboard walks, sequences, repeats, dates).")
+        return ("Your password must be rated Strong: avoid common words, keyboard patterns, "
+                "sequences, repeats and dates.")
 
 
 class CommonPasswordValidator:

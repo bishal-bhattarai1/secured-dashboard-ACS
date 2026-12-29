@@ -1,14 +1,13 @@
 {# Live strength meter. Filled in by strength.js from POST /api/password-strength/; the server re-checks everything on submit. #}
 <div class="strength" id="strength" aria-live="polite">
   <div class="strength-row">
-    <span class="strength-label" id="strength-label">Enter a password</span>
-    <span class="strength-bits" id="strength-bits"></span>
+    <span class="strength-title">Strength</span>
+    <span class="strength-result"><span class="strength-bits" id="strength-bits"></span>
+      <span class="strength-label" id="strength-label"></span></span>
   </div>
-  <div class="strength-track">
-    <div class="strength-bar" role="presentation"><div class="strength-fill" id="strength-fill"></div></div>
-    {# The pass mark (EntropyStrengthValidator min_score) drawn on the bar, so "score 60+" has a place you can see. #}
-    <span class="strength-goal" aria-hidden="true">Minimum 60</span>
-  </div>
+  {# One step per band, Very weak to Very strong. #}
+  <div class="strength-bar" id="strength-bar" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+  <p class="strength-hint" id="strength-hint">Use 12 or more characters. A few random words work well.</p>
   <dl class="crack-times" id="strength-times" hidden>
     <div><dt>Online, rate-limited</dt><dd id="crack-online">-</dd></div>
     <div><dt>Offline, Argon2id</dt><dd id="crack-offline-slow">-</dd></div>

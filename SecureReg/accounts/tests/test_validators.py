@@ -160,7 +160,8 @@ class ValidatorTests(TestCase):
     def test_entropy_strength(self):
         with self.assertRaises(ValidationError) as ctx:
             EntropyStrengthValidator(60).validate("Summer2024!!")
-        self.assertIn("/100", str(ctx.exception))
+        self.assertIn("too easy to guess", str(ctx.exception))
+        self.assertNotIn("/100", str(ctx.exception))   # the raw score means nothing to a visitor
         EntropyStrengthValidator(60).validate("Tr4vel-Kettle-Orbit-91!")
 
     def test_common_password_including_leetspeak(self):
