@@ -1,365 +1,376 @@
-SecureReg - Secure User Registration System
-CET324 Advanced Cyber Security
-Python 3 + Django 5.2 LTS + PostgreSQL
+==========================================================================
+  SecureReg - Secure User Registration System
+  Module:  CET324 Advanced Cyber Security
+  Built with Python 3, Django 5.2 LTS and PostgreSQL
 ==========================================================================
 
-1. QUICK START
---------------------------------------------------------------------------
+CONTENTS
+  1. What this project is
+  2. How to run it
+  3. A 10-minute tour (what to try, and what you should see)
+  4. Security features: the threat, the defence, the code
+  5. How each feature works
+  6. Pages
+  7. Project files
+  8. Automated tests
+  9. Known limits, and using it on a real server
+ 10. Useful commands and common problems
+ 11. Short glossary
+
+
+==========================================================================
+1. WHAT THIS PROJECT IS
+==========================================================================
+SecureReg is a website where people create an account and sign in safely.
+It also has an admin panel that shows attacks as they happen.
+
+The main idea is "defence in depth": there are many layers, so if one
+fails, the next one still protects the account.
+
+  SIGN-UP   details -> CAPTCHA -> 6-digit code by email -> account created
+  SIGN-IN   password -> CAPTCHA -> phone code (if turned on) -> My account
+
+There are two roles:
+  User    sees and changes only their own account.
+  Admin   also sees the security monitor, all users, the event log and
+          the honeypot. Nobody can sign up as an admin.
+
+
+==========================================================================
+2. HOW TO RUN IT
+==========================================================================
+You need Python 3 and PostgreSQL. Run every command in this folder (the
+one that contains manage.py).
+
+STEP 1 - Install the Python packages
     python -m venv venv
-    source venv/bin/activate          (Windows: venv\Scripts\activate)
+    venv\Scripts\activate             (Mac/Linux: source venv/bin/activate)
     pip install -r requirements.txt
-    (create the PostgreSQL database and add DB_* to .env - see below)
-    python manage.py migrate
-    python manage.py createsuperuser  (optional - an admin-role account for the security monitor)
-    python manage.py runserver
 
-Open http://127.0.0.1:8000/
+STEP 2 - Create the database
+    In pgAdmin, open the Query Tool on the "postgres" database. Run these
+    two lines one at a time, with a password of your own:
 
-Database: install PostgreSQL, then in pgAdmin open the Query Tool on the
-"postgres" database and run these one at a time, with your own password:
     CREATE ROLE securereg_user LOGIN CREATEDB PASSWORD 'your-password';
     CREATE DATABASE securereg OWNER securereg_user;
-(CREATEDB is only needed to run the tests.) Then add to .env:
+
+    (CREATEDB is only needed to run the automated tests.)
+
+STEP 3 - Tell the project about the database
+    Make a new text file called .env in this folder, containing:
+
     DB_NAME=securereg
     DB_USER=securereg_user
     DB_PASSWORD='your-password'
     DB_HOST=localhost
     DB_PORT=5432
-The tables appear in pgAdmin under securereg > Schemas > public > Tables.
 
-On first run, settings.py (python-dotenv) creates a .env file with three
-random secrets made by Python's `secrets` module - SECRET_KEY,
-PASSWORD_PEPPER and FERNET_KEY - plus DEBUG=True for local development.
-.env.example (the template for servers) has DEBUG=False. Keep .env private.
-DEBUG is forced off whenever ALLOWED_HOSTS contains anything other than
-localhost/127.0.0.1, so debug pages (which list every URL) never reach the
-network. Wrong addresses then get the plain "page doesn't exist" page.
-If you delete .env after users have registered, their passwords, emails and
-2FA secrets can no longer be read or checked, because the pepper and
-encryption key are gone.
+    The secret keys are created and added to .env automatically the first
+    time the project runs. .env.example lists every other setting.
 
-Pages
-    /accounts/register/        public sign-up, normal users only
-    /accounts/invite/<token>/  single-use invitation link
-    /accounts/signup/          step 1: choose username + password (email fixed, no CAPTCHA)
-    /accounts/signup/verify/   step 2: enter the 6-digit code emailed to you -> account created
-    /accounts/login/           sign in: password + CAPTCHA, no email code (plus 2FA if turned on)
-    /accounts/dashboard/       account overview and recent activity
-    /accounts/2fa/             set up / remove two-factor authentication, get new backup codes
-    /accounts/password/change/ change password (forgot the current one? an emailed code replaces it)
-    /monitoring/dashboard/     admin panel: security monitor (role "admin" only)
-    /monitoring/users/         admin: every account, role changes, (de)activate, unlock, reset 2FA, delete
-    /monitoring/events/        admin: full audit log with filters
-    /monitoring/honeypot/      admin: honeypot settings, hits, blocked IPs
-    /admin/, /wp-login.php ... HONEYPOT decoy admin logins (the real admin is DJANGO_ADMIN_URL)
-    /secure-admin/             Django admin (path set by DJANGO_ADMIN_URL)
+STEP 4 - Create the tables and an admin account
+    python manage.py migrate
+    python manage.py createsuperuser
 
-Tests
-    python manage.py test      (265 tests across accounts, captcha, monitoring)
+STEP 5 - Start the website
+    python manage.py runserver
 
+    Open http://127.0.0.1:8000/ and sign in with the admin account, or
+    choose "Create an account" to make a normal one.
 
-2. PROJECT STRUCTURE
---------------------------------------------------------------------------
-securereg/settings.py   ALL security settings, each commented with its reason
-accounts/
-    models.py           custom User (encrypted email, role, lockout, 2FA), PasswordHistory, BackupCode,
-                        Invitation
-    invites.py          sign-up from an invitation link (session handling)
-    forms.py            sign-up / login / 2FA forms (server-side validation)
-    validators.py       custom password validators extending Django's
-    password_strength.py  pattern-aware strength estimator (zxcvbn-style)
-    hashers.py          Argon2id + secret pepper (extends Argon2PasswordHasher)
-    backends.py         ModelBackend + account lockout with exponential back-off
-    totp.py             RFC 6238 TOTP, written from the RFC (standard library only)
-    crypto.py           Fernet field encryption + HMAC-SHA256 blind index
-    password_code.py    emailed code in place of a forgotten current password
-    mailer.py           sends every email (sign-up code, password code)
-    ratelimit.py        per-IP rate limiting decorator
-    middleware.py       CSP / security headers, session idle timeout
-    views.py, urls.py, admin.py, tests/
-captcha/
-    generator.py        Pillow rendering: photo grid, text, maths, slider puzzle
-    service.py          create / validate challenges (HMAC answers, session-bound,
-                        3 attempts, single-use, adaptive difficulty, drag telemetry)
-    forms.py            CaptchaField + BotProtectionMixin (honeypot, signed timestamp, CAPTCHA)
-    models.py, views.py, urls.py, tests/
-monitoring/
-    audit.py            log_event(): DB audit trail + JSON log file
-    ids.py              intrusion detection rules and automatic IP blocking
-    middleware.py       block listed IPs, detect SQLi/XSS/traversal payloads
-    views.py            admin-role security dashboard (Chart.js), error pages
-    logging_utils.py    JSON log formatter
-    utils.py            safe client-IP detection, log sanitising
-templates/              base.html + per-app templates (no inline JS/CSS)
-static/                 css/style.css, js/theme.js, js/strength.js, js/captcha.js,
-                        js/dashboard.js, js/chart.umd.min.js (local copy),
-                        fonts/DejaVuSans-Bold.ttf (CAPTCHA font)
-data/common_passwords.txt  SecLists 10k most common passwords
-logs/                   security.log (JSON lines) and app.log, created at runtime
-
-
-3. SECURITY CONTROLS - WHAT, WHERE, WHY
---------------------------------------------------------------------------
-Built-in Django features used:
-  * CSRF middleware, token on every form; CSRF failures logged as events
-  * ORM parameterised queries (SQL injection) and template auto-escaping (XSS)
-  * Password validators: MinimumLength(12), CommonPassword(10k list),
-    UserAttributeSimilarity, Numeric
-  * Argon2PasswordHasher (extended), automatic hash upgrade at login
-  * login() rotates the session key (session fixation);
-    update_session_auth_hash() signs out other sessions after a password change
-  * SecurityMiddleware (nosniff, referrer policy, COOP, HSTS/SSL redirect)
-  * X-Frame-Options: DENY (clickjacking)
-  * Admin, plus the read-only audit log in the admin
-
-Custom extensions:
-  Custom user model (accounts/models.py, AUTH_USER_MODEL = "accounts.User")
-  * Extends AbstractUser with: email_encrypted, email_index, password_changed_at,
-    failed_login_count, locked_until, totp_secret_encrypted, totp_enabled,
-    role ("user"/"admin"), last_login_ip (+ lockout_count, totp_last_used_step).
-  * Email encrypted at rest with Fernet (AES-128-CBC + HMAC-SHA256). There is
-    NO plaintext email column. A `User.email` property encrypts and decrypts it
-    transparently.
-  * email_index = HMAC-SHA256(key derived from FERNET_KEY, lowercased email):
-    a deterministic, keyed "blind index", so the database can enforce UNIQUE
-    and look users up by email without storing it in clear.
-  * role drives access control: only admins (or superusers) can open the
-    security monitor. createsuperuser makes role=admin.
-  * Django ORM only, no raw SQL: values are always bound parameters, which
-    prevents SQL injection.
-
-  Registration (public, or from an invitation link - accounts/invites.py)
-  * Both ways create NORMAL users only. The forms have no role field, extra
-    POST values (role=admin, is_staff=1) are ignored, and the account is
-    always saved with role "user". Only an admin can promote someone later.
-  * Public: anyone can open /accounts/register/ and enter a username, email
-    and password, then solve a CAPTCHA. The CAPTCHA is checked before the page
-    says whether a username or email is taken. At most 3 sign-ups per hour may
-    be started for one email address, so nobody's mailbox can be flooded.
-  * Invitation: a single-use link for one email address, made in code with
-    Invitation.create_for(). There is no admin page for it: public sign-up
-    is the normal way in.
-  * The link holds a random 256-bit token; only its SHA-256 is stored, the
-    email is encrypted, and it expires after INVITE_TTL_HOURS (48). A new
-    invitation to the same address cancels the old link.
-    Opening it moves the token into the session and off the URL, and the
-    token is masked in the audit log path.
-  * The invitee picks a username and password; the email is fixed by the
-    invitation. A 6-digit code goes to the same address; entering it creates
-    the account and uses up the invitation. There is no automatic sign-in:
-    the person is sent to the sign-in page (password + CAPTCHA).
-  * No CAPTCHA on the invitation sign-up page: only the holder of the single-use link
-    gets there, and the emailed code proves the mailbox. The invisible bot
-    checks (hidden honeypot field, 3-second minimum fill time) still run.
-  * Username allow-list [A-Za-z0-9_.-], 3-30 characters, case-insensitive unique
-    (enforced by a DB constraint). Blocks homoglyph look-alike names.
-  * Email normalised to lowercase, unique, and never changeable after the
-    account exists (blocked in the model; read-only in the Django admin).
-  * Live strength meter, show/hide toggle, "passwords match" indicator,
-    generator using crypto.getRandomValues with rejection sampling (no modulo bias).
-  * Server re-checks everything; the JavaScript only helps the user.
-
-  Password policy (NIST SP 800-63B style)
-  * 12-128 characters. The upper limit prevents hash-DoS.
-  * Pattern-aware (zxcvbn-style) strength score >= 60/100, where the score is
-    the effective entropy in bits (accounts/password_strength.py):
-      - naive entropy = length x log2(pool); pool = lower 26 + upper 26 +
-        digits 10 + symbols 33 + other Unicode 100
-      - each weak pattern costs only its real entropy: common-list words by
-        rank (also after undoing leetspeak), the user's username/email,
-        keyboard walks (qwerty, asdf, 1qaz), sequences (abcd, 9876),
-        repeats (aaaa, abcabc) and years 1950-2039
-      - non-overlapping patterns are chosen greedily, biggest saving first
-      - exact common password capped at 5 bits; common word + decoration
-        ("Password2024!") capped at 30 bits
-      - bands: Very weak <28, Weak <36, Fair <60, Strong <80, Very strong 80+
-      - crack times: online rate-limited (100/hour), offline Argon2id
-        (1e4/s), offline fast hash on a GPU (1e10/s)
-  * Live meter: POST /api/password-strength/ (CSRF protected, rate limited
-    60/min, password never in a URL or log), called with a 250 ms debounce.
-    Shows bar, label, bits, crack times and - only
-    while the password does not meet a requirement - warnings and
-    suggestions.
-  * Common passwords blocked twice: Django's built-in list (~20k) and our
-    SecLists 10k list, which also catches leetspeak ("P@ssw0rd").
-  * Username / email (and its parts) may not appear anywhere in the password
-    (NoUsernameInPasswordValidator) - Django's similarity check misses
-    "MyNameIsAlice!42".
-  * No reuse of the current password or the last 5 (compared against stored hashes).
-  * All validators are in AUTH_PASSWORD_VALIDATORS, so they run on
-    registration, password change, the admin and createsuperuser.
-  * Password age (accounts/password_policy.py): expires after 90 days -
-    PasswordExpiryMiddleware then lets the user reach only the change page;
-    warning banner 14 days before; minimum age 24 hours (stops cycling
-    through the history), skipped for a forced change or an emailed code and
-    never applied to an admin reset.
-  * DEMO_MODE=True in .env (video demonstration only): expiry 3 minutes with
-    the banner in the last minute, no minimum age, lockout exactly 1 minute.
-    A red banner on every page shows it is on.
-  * Optional Have I Been Pwned check using k-anonymity (HIBP_CHECK_ENABLED=1).
-
-  Storage
-  * Argon2id, 64 MiB memory, 3 passes, 4 lanes; random salt per hash.
-  * Secret PEPPER (HMAC-SHA256) kept in .env, not in the database: a leaked
-    database alone cannot be cracked.
-  * Email addresses and TOTP secrets encrypted with Fernet (FERNET_KEY in .env).
-  * Backup codes and CAPTCHA answers stored only as hashes.
-
-  Authentication
-  * One login error for unknown users and wrong passwords (no user
-    enumeration) and equal timing. A locked account shows "locked for N
-    minutes"; unknown usernames get the same message after the same number of
-    tries, so it does not reveal who has an account.
-  * Account lockout after 3 wrong passwords in a row: 1 min, 2, 4 ... capped at 1 hour. Lives in
-    the auth backend, so it also protects the admin.
-  * CAPTCHA on EVERY login and public sign-up (not on invitation sign-up).
-  * TOTP 2FA (RFC 6238): QR setup, verified before it is turned on, replay
-    protection, 5 tries per login, 8 single-use backup codes. Turning it off
-    needs the password and a current code.
-  * Backup codes are shown once (Download / Copy buttons). Lost them? The
-    Two-factor page makes a new set, again for password + current code; the
-    old codes stop working.
-  * Open-redirect protection on ?next=. Logout is POST-only.
-  * Sessions: HttpOnly, SameSite=Strict, Secure (with HTTPS), 15-minute idle
-    timeout, 8-hour absolute lifetime.
-
-  Anti-automation
-  * CAPTCHA in a pop-up over the blurred page, opened by "Sign in". Every
-    check is a random type; a new one is never the same type as the last.
-    The visitor cannot choose one. All built server-side with Pillow and sent
-    as base64 JSON from GET /captcha/new/:
-      - text: 5 characters (no 0/O/1/l/I), random size/rotation, overlapping,
-        noise lines and dots, sine-wave warp
-      - math: "7 + 4 x 2 = ?" as a distorted image (precedence applies)
-      - grid: 3x3 real photos, "Select all images with bridges". Each photo gets
-        a random crop, tilt, mirroring, light and grain. To add a subject, put
-        5 or more photos in captcha/photos/<subject>/ (sources: CREDITS.txt).
-        LIMIT: modern image-recognition AI can solve photo checks, so the
-        rate limits and account lockout matter as much
-      - slider: drag the piece into the gap (+/- 6 px); drag telemetry
-        (duration, move events, vertical wobble) rejects bot-like drags;
-        arrow keys work too
-  * A wrong answer keeps the same check on screen; a new one comes after 3
-    wrong answers, after 2 minutes, or with the
-    arrow button, which appears after 2 wrong answers.
-  * Challenge record: 128-bit random id, HMAC of the answer (never
-    plaintext), 2-minute expiry, max 3 attempts, single-use; the id must be
-    in the visitor's session.
-  * Adaptive difficulty after 2 failures (7 characters, more noise, decoy
-    hole on the slider).
-  * Accessible: alt text, ARIA toggle buttons / slider, full keyboard
-    support; Text and Maths work without JavaScript.
-  * Honeypot field (bots get blocked) and signed minimum fill time (3 seconds).
-  * Rate limits per IP: login 10/min, register 5/min, 2FA 5/min, others too
-    (HTTP 429 with Retry-After).
-
-  Monitoring and intrusion detection
-  * Every security event goes to the SecurityEvent table and to
-    logs/security.log as JSON. Secrets are redacted, CR/LF stripped (stops log
-    injection), and files rotate.
-  * IDS rules: brute force (15 failures/10 min/IP), credential stuffing
-    (5 usernames/IP), distributed attack on one account (5 IPs), repeated
-    SQLi/XSS/traversal probes, honeypot. Offending IPs are blocked for 30 minutes.
-  * X-Forwarded-For is trusted only with TRUSTED_PROXY_COUNT (stops IP spoofing).
-  * Admin-role dashboard: 24-hour stats, Chart.js charts (served locally, no CDN),
-    top failing IPs, blocked IPs with unblock, recent events. Non-admin
-    access attempts are logged. Each figure there and on
-    the Honeypot page links to the events behind it; figures on the Users page
-    link to those accounts, and usernames in the logs to that person's page.
-  * My account shows when the account was created, the last and previous
-    sign-in, when the password was changed and when it expires. Change
-    password and Two-factor open from here, not from the top bar.
-  * Users see their own recent account activity on their dashboard, with a
-    warning if wrong passwords were entered in the last 24 hours. Admins see
-    the same count, and when a lock ends, on the Users page (locked accounts
-    first) and under "Locked accounts" on the Security monitor, with Unlock.
-
-  User interface ("Checkpoint" design)
-  * Light and dark mode: moon / sun button on every page (static/js/theme.js).
-    Follows the computer's setting until the person chooses.
-  * Sign-up / sign-in pages: split screen with a checkpoint rail that lights
-    up live as each defence is passed (static/js/rail.js).
-  * Admin panel: sidebar layout; Security monitor and Honeypot pages are
-    LIVE - new events stream into the feed and the figures update every
-    4 s (static/js/live.js polling /monitoring/api/live/). Live polling is
-    sent with "X-Live-Poll: 1" and does not count as activity, so the
-    15-minute idle sign-out still works on an unattended admin screen.
-    The feed is built with textContent only (attacker-chosen usernames
-    cannot inject HTML).
-  * Fonts: Inter and IBM Plex Mono (SIL Open Font License, OFL.txt in static/fonts/),
-    self-hosted because the CSP allows fonts only from 'self'.
-  * Still no inline scripts or styles anywhere (strict CSP).
-
-  Role-based access control (accounts/permissions.py)
-  * One table maps each role to permissions; every protected view asks for a
-    permission (permission_required), checked on the server on every request.
-      user : account.view_own, account.change_own
-      admin: + monitor.view, users.view_all, users.manage, events.view_all,
-               ips.manage, honeypot.manage
-  * Admins see every account (incl. decrypted email) and every event, but
-    never secrets: password hashes, 2FA secrets and backup codes are not shown.
-  * Viewing a user's details is itself logged (admin_viewed_user); every
-    change is logged (admin_user_action). Admins cannot change their own
-    account, and the last active admin cannot be demoted or deactivated.
-  * Refused access: 403 + "unauthorised_dashboard_access" event.
-
-  Honeypot (monitoring/honeypot.py, settings on /monitoring/honeypot/)
-  * Form trap: hidden "website" field on sign-up/login (can be switched off).
-  * Fake admin login pages at paths scanners try (/admin/, /wp-login.php,
-    /phpmyadmin/ ...; editable). Visits are logged; a login attempt is
-    logged with the username tried (never the password) and blocks the IP
-    (IDS rule R6, block length set by the admin). Plain visits block only
-    after N visits, and the decoy form is CSRF-protected, so a malicious
-    site cannot get innocent visitors blocked. Real paths of the site cannot
-    be made into traps. A signed-in admin testing a decoy is never blocked.
-  * Honeypot and IDS records are admin-only: they are excluded from a user's
-    own "Recent activity", even when an attacker tried that user's name.
-  * Locked yourself out anyway?  python manage.py unblock_ip 127.0.0.1
-  * Old events: python manage.py prune_events  (keeps 180 days and every critical
-    event; there is deliberately no button for this in the admin panel)
-
-  Email verification at sign-up (accounts/email_otp.py)
-  * The account is created ONLY after the 6-digit code emailed to the given
-    address is entered, so nobody can register with someone else's email.
-  * Until then the validated details sit in the server-side session,
-    Fernet-encrypted; the password is already an Argon2id hash there.
-  * Code from `secrets`; only an HMAC of it is stored (per-code nonce,
-    constant-time compare). 10-minute expiry, 5 wrong tries cancel the
-    sign-up, single use, bound to the browser session.
-  * "Send a new code": 60 s cooldown, at most 3, old code stops working;
-    verify/resend endpoints are rate limited. Pending sign-ups expire after
-    30 minutes. Events: registration_otp_sent, email_otp_failed,
-    email_verified, registration_otp_send_failed.
-  * Sending real email (Gmail): put in .env
+WHERE ARE THE EMAILS?
+    With no email settings, each email (including the 6-digit code) is
+    printed in the terminal that is running the website. To send real
+    email through Gmail, add these to .env:
         EMAIL_HOST_USER=youraddress@gmail.com
-        EMAIL_HOST_PASSWORD=<16-character Gmail app password>
-    (Google account -> Security -> 2-Step Verification -> App passwords).
-    Without these, the email is printed in the runserver terminal.
-
-  Forgotten current password (accounts/password_code.py)
-  * On the change-password page a signed-in user can have a 6-digit code sent
-    to the registered address and type it in place of the current password. A
-    hijacked session alone is still not enough: the mailbox is needed too.
-  * Only an HMAC of the code is stored, bound to the account and session.
-    10-minute expiry, 5 wrong tries, single use, at most 3 emails per hour per
-    account. The strength and history rules still apply; the 24-hour minimum
-    age is skipped, because someone who forgot the password cannot wait.
-  * Events: password_code_sent, password_code_send_failed,
-    password_code_limit; password_changed records which method was used.
-
-  HTTP hardening
-  * Strict CSP: no 'unsafe-inline'; all JS and CSS are external files from 'self'.
-  * Permissions-Policy, CORP, no-store on HTML pages, 64 KB request limit,
-    DEBUG off by default, generic error pages, ALLOWED_HOSTS.
+        EMAIL_HOST_PASSWORD=16-character Gmail app password
+    (Google account > Security > 2-Step Verification > App passwords)
 
 
-4. PRODUCTION NOTES
---------------------------------------------------------------------------
-  * Set USE_HTTPS=1 behind TLS: Secure cookies, HSTS and the HTTPS redirect.
-    With that set, `python manage.py check --deploy` reports no warnings.
-  * Run with gunicorn/uwsgi, `python manage.py collectstatic`, and use Redis
-    for the cache so rate limits are shared between worker processes.
-  * Store the .env secrets in a secrets manager. Back up the pepper and the
-    encryption key: without them, passwords and 2FA secrets cannot be verified.
-  * The Django admin uses a few inline styles that the strict CSP blocks, so
-    a few admin widgets look plain. This is cosmetic only.
+==========================================================================
+3. A 10-MINUTE TOUR
+==========================================================================
+Tip: use two browsers, one signed in as the admin and one as a visitor.
+Keep the admin's Security monitor open to watch events arrive live.
+
+ 1. WEAK PASSWORD
+    Do:   On "Create an account", type Password2024!
+    See:  The strength meter rates it as weak and the form refuses it.
+
+ 2. EMAIL CHECK
+    Do:   Sign up with a strong password.
+    See:  A CAPTCHA, then a page asking for the emailed 6-digit code.
+          The account does not exist until the code is correct.
+
+ 3. ACCOUNT LOCK
+    Do:   Enter the wrong password for that account 3 times.
+    See:  "Locked" with the waiting time. The admin sees the account
+          under Locked accounts and can unlock it.
+
+ 4. TWO-FACTOR SIGN-IN
+    Do:   My account > Turn on (two-factor). Scan the QR code with an
+          authenticator app and type the 6-digit code.
+    See:  8 backup codes to save. The next sign-in also asks for a code.
+
+ 5. ACCESS CONTROL
+    Do:   As a normal user, open /monitoring/dashboard/
+    See:  Access is refused (403), and the admin sees the attempt.
+
+ 6. FAKE ADMIN PAGE (HONEYPOT)
+    Do:   As a visitor, open /admin/
+    See:  A convincing but fake login page. The visit is logged.
+          NOTE: open it only once. 3 visits, or one login attempt there,
+          block your address (section 10 shows how to unblock it).
+
+ 7. ATTACK DETECTION
+    Do:   Open this address once:
+          http://127.0.0.1:8000/accounts/login/?q=' OR 1=1 --
+    See:  Nothing breaks. The admin sees an SQL injection attempt.
+          NOTE: 5 attempts block your address for 30 minutes.
+
+ 8. ENCRYPTED DATA
+    Do:   In pgAdmin, open the accounts_user table.
+    See:  Emails are encrypted and passwords are Argon2id hashes.
+
+SHORT TIMINGS FOR A DEMONSTRATION
+    Put DEMO_MODE=True in .env and restart. Passwords then expire after
+    3 minutes and every lock lasts 1 minute. A red banner shows it is on.
+    Without it, a password cannot be changed again for 24 hours.
+
+
+==========================================================================
+4. SECURITY FEATURES: THE THREAT, THE DEFENCE, THE CODE
+==========================================================================
+THREAT                      DEFENCE                      WHERE IN THE CODE
+--------------------------  ---------------------------  --------------------------
+Weak passwords              Strength score, word list    accounts/password_strength.py
+                                                         accounts/validators.py
+Stolen database             Argon2id + secret pepper     accounts/hashers.py
+                            Encrypted email, 2FA keys    accounts/crypto.py
+Password guessing           Lock after 3 wrong tries     accounts/backends.py
+                            Limit on requests per IP     accounts/ratelimit.py
+Stolen password             Two-factor sign-in (TOTP)    accounts/totp.py
+Bots                        4 CAPTCHA types              captcha/
+                            Hidden field, time check     captcha/forms.py
+Fake email addresses        6-digit emailed code         accounts/email_otp.py
+Old or reused passwords     90-day expiry, last 5 kept   accounts/password_policy.py
+Finding who has an account  Same message for everyone    accounts/backends.py
+Users opening admin pages   Role permissions             accounts/permissions.py
+SQL injection               Django ORM only, no raw SQL  all models and views
+Cross-site scripting (XSS)  Auto-escaping, strict CSP    accounts/middleware.py
+Cross-site requests (CSRF)  Token on every form          securereg/settings.py
+Stolen session              Safe cookies, idle sign-out  accounts/middleware.py
+Attackers scanning site     Honeypot (fake admin pages)  monitoring/honeypot.py
+Repeated attacks            Detection rules, IP block    monitoring/ids.py
+No evidence afterwards      Log of security events       monitoring/audit.py
+
+Every security setting (limits, times, thresholds) is in one file, with
+the reason beside it: securereg/settings.py
+
+
+==========================================================================
+5. HOW EACH FEATURE WORKS
+==========================================================================
+
+5.1 SIGN-UP
+  * Anyone can sign up, but only as a normal user. The form has no role
+    field, and extra values such as role=admin are ignored.
+  * Usernames: 3-30 letters, numbers, dots, dashes and underscores. This
+    stops look-alike names made with foreign characters.
+  * The emailed code lasts 10 minutes, works once, and 5 wrong tries cancel
+    the sign-up. Only a keyed hash (HMAC) of the code is stored.
+  * One email address can start at most 3 sign-ups an hour, so the form
+    cannot be used to flood someone's mailbox.
+  * The server checks everything again. JavaScript is only there to help.
+  * The code also supports single-use invitation links
+    (accounts/invites.py), but no page creates them. Public sign-up is the
+    normal way in.
+
+5.2 PASSWORDS
+  * 12 to 128 characters, with a strength score of at least 60 out of 100.
+  * The score looks for real weaknesses: common words (also "P@ssw0rd"),
+    keyboard runs (qwerty), sequences (abcd), repeats and years.
+  * Refused: 10,000 common passwords, anything containing the username or
+    email, and the current or last 5 passwords.
+  * Expires after 90 days, with a warning 14 days before. Must be 24 hours
+    old before it can be changed, so nobody can cycle back to an old one.
+  * Forgotten the current password while signed in? A code sent to the
+    registered email can be used instead.
+  * Optional check against known data leaks (HIBP_CHECK_ENABLED=1). Only
+    the first part of a hash is sent, never the password.
+
+5.3 HOW DATA IS STORED
+  * Passwords: Argon2id (64 MiB of memory, 3 passes) with a random salt.
+  * Pepper: a secret mixed into each password and kept in .env, not in the
+    database. A stolen database alone is not enough to crack passwords.
+  * Email addresses and two-factor keys: encrypted with Fernet (AES-128).
+  * Email search: a keyed hash (a "blind index") finds an address and keeps
+    it unique without storing it in readable form.
+  * Backup codes and CAPTCHA answers: stored only as hashes.
+
+5.4 SIGN-IN
+  * 3 wrong passwords in a row lock the account for 1 minute, then 2, 4 and
+    so on, up to 1 hour. The page says how long is left.
+  * Unknown usernames get the same messages, the same lock and the same
+    response time, so an attacker cannot tell which accounts exist.
+  * Two-factor codes follow the RFC 6238 standard. A used code cannot be
+    used again. Turning two-factor off needs the password and a code.
+  * 8 single-use backup codes cover a lost phone.
+  * Sessions end after 15 minutes without activity, or 8 hours at most.
+
+5.5 CAPTCHA AND BOT CHECKS
+  * Four types, chosen at random: distorted text, a sum, a photo grid and a
+    slider puzzle. The images are made on the server.
+  * A wrong answer keeps the same puzzle. A new one comes after 3 wrong
+    answers or 2 minutes. A refresh button appears after 2 wrong answers.
+  * Puzzles get harder after repeated failures.
+  * Also: a hidden field that only bots fill in, and a check that the form
+    was not completed in under 3 seconds.
+  * Works with a keyboard and screen readers.
+
+5.6 ADMIN PANEL
+  * Security monitor: live figures and charts, locked accounts and blocked
+    addresses. Click a figure to see the events behind it.
+  * Users: search, change role, deactivate, unlock, reset two-factor,
+    delete. Admins never see passwords, two-factor keys or backup codes.
+  * All events: the full log, with filters.
+  * Honeypot: settings and visits.
+  * Admin actions are logged too. The last active admin cannot be removed.
+
+5.7 ATTACK DETECTION
+  An address is blocked for 30 minutes by default when one of these happens:
+    R1  15 failed sign-ins from one address in 10 minutes
+    R2  5 different usernames tried from one address
+    R4  5 attack patterns (SQL injection, XSS and similar)
+    R5  the hidden bot field is filled in
+    R6  a login attempt on a fake admin page, or 3 visits to one
+  R3 (one account attacked from 5 addresses) raises a critical alert only.
+  Events are saved in the database and in logs/security.log. Passwords and
+  other secrets are never written to the log.
+
+5.8 BROWSER PROTECTION
+  * Strict Content Security Policy: scripts and styles load only from this
+    site, and none are written inside the pages.
+  * The pages cannot be placed in a frame on another site (clickjacking).
+  * Cookies cannot be read by JavaScript (HttpOnly) and are not sent from
+    other sites (SameSite=Strict).
+  * Error pages do not reveal technical details when DEBUG is off.
+
+
+==========================================================================
+6. PAGES
+==========================================================================
+FOR EVERYONE
+    /accounts/register/          create an account
+    /accounts/signup/verify/     enter the emailed code
+    /accounts/login/             sign in
+
+FOR SIGNED-IN USERS
+    /accounts/dashboard/         My account: details, security, activity
+    /accounts/password/change/   change password
+    /accounts/2fa/               two-factor and backup codes
+
+FOR ADMINS
+    /monitoring/dashboard/       Security monitor
+    /monitoring/users/           Users
+    /monitoring/events/          All events
+    /monitoring/honeypot/        Honeypot
+    /secure-admin/               the real Django admin
+
+TRAPS (fake pages)
+    /admin/  /wp-login.php  /phpmyadmin/  and others
+
+
+==========================================================================
+7. PROJECT FILES
+==========================================================================
+securereg/       settings.py (all security settings) and main URLs
+accounts/        sign-up, sign-in, passwords, two-factor, roles
+captcha/         CAPTCHA images, puzzles and answer checking
+monitoring/      admin panel, event log, attack detection, honeypot
+templates/       HTML pages
+static/          CSS, JavaScript and fonts (all stored locally)
+data/            list of 10,000 common passwords (SecLists)
+logs/            log files, created when the site runs
+manage.py        runs every command
+requirements.txt Python packages
+
+The accounts, captcha and monitoring folders each have a tests/ folder.
+
+Good files to read first:
+    securereg/settings.py    accounts/models.py    accounts/views.py
+    monitoring/ids.py
+
+
+==========================================================================
+8. AUTOMATED TESTS
+==========================================================================
+    python manage.py test
+
+There are 265 tests. They use a separate temporary database, so your data
+is not touched. A good result ends with "OK".
+
+    accounts     175   sign-up, sign-in, lock, passwords, two-factor
+    captcha       26   puzzles, wrong answers, expiry, bots
+    monitoring    64   admin panel, permissions, detection, honeypot
+
+
+==========================================================================
+9. KNOWN LIMITS, AND USING IT ON A REAL SERVER
+==========================================================================
+LIMITS
+  * Modern AI can solve some CAPTCHAs. That is why the account lock and
+    request limits exist as well.
+  * On your own computer the site uses HTTP. HTTPS needs a real server.
+  * Request limits are kept in memory, so they reset when the site restarts.
+  * If .env is lost, existing passwords, emails and two-factor keys cannot
+    be recovered, because the secret keys are gone. Keep a safe copy.
+  * A few parts of the Django admin look plain because the strict Content
+    Security Policy blocks its inline styles.
+
+ON A REAL SERVER
+  * Set DEBUG=False and USE_HTTPS=1. This turns on secure cookies, HSTS and
+    the redirect to HTTPS. Never use DEMO_MODE.
+  * Use a production server such as gunicorn, and run
+    python manage.py collectstatic
+  * Use Redis for the cache so all server processes share request limits.
+  * Keep the secrets in a secrets manager. Never commit .env.
+
+
+==========================================================================
+10. USEFUL COMMANDS AND COMMON PROBLEMS
+==========================================================================
+"Database settings missing from .env"
+    Do step 3 in section 2.
+
+"Your network is blocked for now" while testing
+    python manage.py unblock_ip 127.0.0.1
+
+The verification email did not arrive
+    Look in the terminal running the website (see section 2).
+
+The two-factor code is refused
+    Set the phone's clock to automatic. The codes depend on the time.
+
+The page looks old after an update
+    Press Ctrl+F5.
+
+Delete old log events (keeps 180 days and all critical events)
+    python manage.py prune_events
+
+
+==========================================================================
+11. SHORT GLOSSARY
+==========================================================================
+Argon2id    a slow, memory-heavy way to hash passwords, hard to crack
+Salt        random data added to each password before hashing
+Pepper      a secret added to every password, kept outside the database
+Hash        a one-way result that cannot be turned back into the original
+HMAC        a hash that also needs a secret key
+TOTP / 2FA  a code from a phone app that changes every 30 seconds
+CSP         a rule telling the browser which scripts it may run
+CSRF        another website making your browser send a request unasked
+XSS         an attacker's script running inside a trusted page
+IDS         intrusion detection system: rules that spot attacks
+Honeypot    a fake page or field that only attackers or bots would use
+ORM         Django's safe way to talk to the database without raw SQL
