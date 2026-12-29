@@ -17,11 +17,9 @@
   <header class="topbar">
     {% include "partials/brand.html" %}
     {% if user.is_authenticated %}
-      {% url 'accounts:dashboard' as u_dash %}{% url 'accounts:setup_2fa' as u_2fa %}{% url 'accounts:change_password' as u_pw %}
+      {# Two-factor and Password are opened from My account, so its link stays marked on those pages too. #}
       <nav class="nav" aria-label="Main">
-        <a href="{{ u_dash }}"{% if request.path == u_dash %} aria-current="page"{% endif %}>My account</a>
-        <a href="{{ u_2fa }}"{% if request.path == u_2fa %} aria-current="page"{% endif %}>Two-factor</a>
-        <a href="{{ u_pw }}"{% if request.path == u_pw %} aria-current="page"{% endif %}>Password</a>
+        <a href="{% url 'accounts:dashboard' %}"{% if request.resolver_match.app_name == "accounts" %} aria-current="{% if request.resolver_match.url_name == 'dashboard' %}page{% else %}true{% endif %}"{% endif %}>My account</a>
         {% if user.is_admin %}<a class="nav-admin" href="{% url 'monitoring:dashboard' %}">Admin panel</a>{% endif %}
       </nav>
       {% include "partials/theme_toggle.html" %}

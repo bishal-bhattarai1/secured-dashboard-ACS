@@ -1,4 +1,4 @@
-"""accounts/mailer.py - the one place that sends email (invitations and codes)."""
+"""accounts/mailer.py - the one place that sends email (sign-up and password codes)."""
 import logging
 
 from django.conf import settings

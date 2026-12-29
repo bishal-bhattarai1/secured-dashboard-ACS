@@ -13,7 +13,7 @@ from monitoring.models import BlockedIP, HoneypotConfig, SecurityEvent
 User = get_user_model()
 PWD = "Tr4vel-Kettle-Orbit-91!"
 ADMIN_PAGES = ["monitoring:dashboard", "monitoring:users", "monitoring:events", "monitoring:honeypot",
-               "monitoring:stats_api", "monitoring:invitations"]
+               "monitoring:stats_api"]
 
 
 class RBACTests(TestCase):

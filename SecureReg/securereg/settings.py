@@ -266,7 +266,6 @@ RATE_LIMITS = {
     "login": (10, 60),
     "register": (5, 60),           # both sign-up forms (public and invitation)
     "invite_link": (20, 60),       # opening invitation links
-    "send_invite": (10, 60),       # admin sending invitations
     "verify_2fa": (5, 60),
     "verify_email": (10, 60),
     "resend_otp": (3, 60),
@@ -322,7 +321,7 @@ PASSWORD_CODE_WINDOW_SECONDS = 60 * 60      # ...per hour
 SIGNUP_EMAIL_MAX_STARTS = 3                 # per address...
 SIGNUP_EMAIL_WINDOW_SECONDS = 60 * 60       # ...per hour
 
-# Admins can also invite people by email (accounts.models.Invitation).
+# Sign-up by a single-use invitation link (accounts.models.Invitation).
 INVITE_TTL_HOURS = 48                       # an invitation link works for 2 days, once
 
 # Outgoing email through Gmail, using an APP PASSWORD (never the normal one).

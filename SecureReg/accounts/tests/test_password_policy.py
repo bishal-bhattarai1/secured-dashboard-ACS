@@ -13,8 +13,10 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateformat import format as date_format
 
 from accounts.models import PasswordHistory
+from monitoring.models import SecurityEvent
 
 User = get_user_model()
 OLD = "Tr4vel-Kettle-Orbit-91!"
@@ -68,6 +70,31 @@ class PasswordAgeTests(TestCase):
         self.assertContains(resp, "Your password expires in")
         self.age(timedelta(days=70))
         self.assertNotContains(self.client.get(reverse("accounts:dashboard")), "Your password expires in")
+
+    def test_my_account_shows_the_real_dates(self):
+        now = timezone.now()
+        User.objects.filter(pk=self.user.pk).update(
+            date_joined=now - timedelta(days=200), last_login=now, password_changed_at=now - timedelta(days=45))
+        for when in (now + timedelta(seconds=1), now - timedelta(days=3), now - timedelta(days=9)):   # this sign-in first
+            SecurityEvent.objects.create(event_type="login_success", username="carol", timestamp=when)
+        resp = self.client.get(reverse("accounts:dashboard"))
+        for days in (-200, 0, -45, 45):                       # created, last sign-in, changed, expires (90 days later)
+            shown = date_format(timezone.localtime(now + timedelta(days=days)), "j M Y")
+            self.assertContains(resp, f'<p class="date-main">{shown}</p>')
+        self.assertEqual(resp.context["previous_sign_in"].timestamp, now - timedelta(days=3))
+        self.assertIn(resp.context["password_life_left"], (50, 51))
+        self.assertContains(resp, "2 of 3 protections on")
+
+    def test_password_and_two_factor_open_from_my_account(self):
+        account, *inner = (reverse(f"accounts:{n}") for n in ("dashboard", "change_password", "setup_2fa"))
+        page = self.client.get(account).content.decode()
+        nav = page[page.index('<nav class="nav"'):page.index("</nav>")]
+        for url in inner:
+            self.assertNotIn(f'href="{url}"', nav)
+            self.assertIn(f'href="{url}"', page)
+            self.assertContains(self.client.get(url), "Back to My account")
+        self.age(timedelta(days=91))                          # expired: My account is closed until it is changed
+        self.assertNotContains(self.client.get(inner[0]), "Back to My account")
 
     def test_expired_password_forces_change(self):
         self.age(timedelta(days=91))

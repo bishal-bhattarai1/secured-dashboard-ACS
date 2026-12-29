@@ -133,6 +133,42 @@ class DashboardAccessTests(TestCase):
         self.assertEqual(found, {"hp_hits": (6, 6), "hp_logins": (2, 2), "hp_form": (1, 1), "hp_total": (9, 9)})
         self.assertIn(f'href="{reverse("monitoring:dashboard")}#blocked-ips"', page)
 
+    def test_user_figures_link_to_exactly_those_users(self):
+        make = User.objects.create_user
+        make("boss", "b@example.com", "Tr4vel-Kettle-Orbit-91!", is_superuser=True)        # an admin whatever the role
+        make("phone", "p@example.com", "Tr4vel-Kettle-Orbit-91!", totp_enabled=True)
+        make("gone", "g@example.com", "Tr4vel-Kettle-Orbit-91!", is_active=False)
+        make("shut", "l@example.com", "Tr4vel-Kettle-Orbit-91!", locked_until=timezone.now() + timedelta(minutes=5))
+        self.client.force_login(self.staff, backend="accounts.backends.LockoutModelBackend")
+        page = self.client.get(reverse("monitoring:users")).content.decode()
+        links = re.findall(r'<a class="score" href="([^"]+)"><span[^>]*>(\d+)</span><span[^>]*>([^<]+)<', page)
+        found = {label: (int(shown), self.client.get(html.unescape(href)).context["page"].paginator.count)
+                 for href, shown, label in links}
+        self.assertEqual(found, {"Accounts": (6, 6), "Admins": (2, 2), "With two-factor": (1, 1),
+                                 "Locked now": (1, 1), "Deactivated": (1, 1)})
+
+    def test_event_details_are_readable_and_escaped(self):
+        log_event(None, "account_locked", username="user", lockout_count=2, reason="<b>x</b>")
+        self.client.force_login(self.staff, backend="accounts.backends.LockoutModelBackend")
+        page = self.client.get(reverse("monitoring:events"))
+        self.assertContains(page, '<span class="muted">Lockout count</span> 2')
+        self.assertNotContains(page, "<b>x</b>")
+        page = self.client.get(reverse("monitoring:user_detail", args=[self.user.pk]))
+        self.assertContains(page, "See their own account and activity")       # not the code name account.view_own
+
+    def test_usernames_in_logs_link_to_the_account(self):
+        log_event(None, "honeypot_trap_login", username="USER")               # any case, like sign-in
+        log_event(None, "honeypot_trap_login", username="<b>nobody</b>")      # no such account: plain text
+        self.client.force_login(self.staff, backend="accounts.backends.LockoutModelBackend")
+        url = reverse("monitoring:user_detail", args=[self.user.pk])
+        for name in ("events", "dashboard", "honeypot"):
+            page = self.client.get(reverse(f"monitoring:{name}"))
+            self.assertContains(page, f'<a href="{url}">')
+            self.assertNotContains(page, "<b>nobody")
+        live = self.client.get(reverse("monitoring:live_api")).json()["events"]
+        self.assertEqual({e["username"]: e["user_url"] for e in live if e["type"] == "honeypot_trap_login"},
+                         {"USER": url, "<b>nobody</b>": None})
+
     def test_unblock_is_post_only(self):
         b = BlockedIP.objects.create(ip_address="203.0.113.9", reason="t",
                                      blocked_until="2999-01-01T00:00:00Z")

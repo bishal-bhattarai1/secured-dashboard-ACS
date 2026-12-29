@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% load static %}
 {% block title %}Two-factor authentication{% endblock %}
-{% block container_class %}medium{% endblock %}
 {% block content %}
+{% include "partials/back_to_account.html" %}
 {% if enabled %}
 <div class="page-head"><h1>Two-factor authentication</h1></div>
 <section class="panel tfa-status">
@@ -80,14 +80,16 @@
         <p class="muted small">The app shows a new one every 30 seconds.</p>
         <form method="post" novalidate>
           {% csrf_token %}
-          {% include "accounts/_field.html" with field=form.code %}
-          <button type="submit" class="btn btn-block">Turn on two-factor</button>
+          <div class="code-row">
+            {% include "accounts/_field.html" with field=form.code %}
+            <button type="submit" class="btn">Turn on two-factor</button>
+          </div>
         </form>
       </div>
     </li>
   </ol>
   <div class="qr-card">
-    <img class="qr-code" src="{{ qr }}" alt="QR code for your authenticator app" width="208" height="208">
+    <img class="qr-code" src="{{ qr }}" alt="QR code for your authenticator app" width="248" height="248">
     <details class="qr-manual">
       <summary>Can't scan it?</summary>
       <p class="small muted">Choose "Enter a setup key" in the app and type this key:</p>

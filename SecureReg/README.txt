@@ -40,7 +40,7 @@ encryption key are gone.
 
 Pages
     /accounts/register/        public sign-up, normal users only
-    /accounts/invite/<token>/  link from an admin's invitation email
+    /accounts/invite/<token>/  single-use invitation link
     /accounts/signup/          step 1: choose username + password (email fixed, no CAPTCHA)
     /accounts/signup/verify/   step 2: enter the 6-digit code emailed to you -> account created
     /accounts/login/           sign in: password + CAPTCHA, no email code (plus 2FA if turned on)
@@ -49,14 +49,13 @@ Pages
     /accounts/password/change/ change password (forgot the current one? an emailed code replaces it)
     /monitoring/dashboard/     admin panel: security monitor (role "admin" only)
     /monitoring/users/         admin: every account, role changes, (de)activate, unlock, reset 2FA, delete
-    /monitoring/invitations/   admin: invite a user by email, see and revoke invitations
     /monitoring/events/        admin: full audit log with filters
     /monitoring/honeypot/      admin: honeypot settings, hits, blocked IPs
     /admin/, /wp-login.php ... HONEYPOT decoy admin logins (the real admin is DJANGO_ADMIN_URL)
     /secure-admin/             Django admin (path set by DJANGO_ADMIN_URL)
 
 Tests
-    python manage.py test      (264 tests across accounts, captcha, monitoring)
+    python manage.py test      (265 tests across accounts, captcha, monitoring)
 
 
 2. PROJECT STRUCTURE
@@ -65,7 +64,7 @@ securereg/settings.py   ALL security settings, each commented with its reason
 accounts/
     models.py           custom User (encrypted email, role, lockout, 2FA), PasswordHistory, BackupCode,
                         Invitation
-    invites.py          sign-up by admin invitation (session handling, invitation email)
+    invites.py          sign-up from an invitation link (session handling)
     forms.py            sign-up / login / 2FA forms (server-side validation)
     validators.py       custom password validators extending Django's
     password_strength.py  pattern-aware strength estimator (zxcvbn-style)
@@ -74,7 +73,7 @@ accounts/
     totp.py             RFC 6238 TOTP, written from the RFC (standard library only)
     crypto.py           Fernet field encryption + HMAC-SHA256 blind index
     password_code.py    emailed code in place of a forgotten current password
-    mailer.py           sends every email (invitation, sign-up code, password code)
+    mailer.py           sends every email (sign-up code, password code)
     ratelimit.py        per-IP rate limiting decorator
     middleware.py       CSP / security headers, session idle timeout
     views.py, urls.py, admin.py, tests/
@@ -129,7 +128,7 @@ Custom extensions:
   * Django ORM only, no raw SQL: values are always bound parameters, which
     prevents SQL injection.
 
-  Registration (public, or by admin invitation - accounts/invites.py)
+  Registration (public, or from an invitation link - accounts/invites.py)
   * Both ways create NORMAL users only. The forms have no role field, extra
     POST values (role=admin, is_staff=1) are ignored, and the account is
     always saved with role "user". Only an admin can promote someone later.
@@ -137,11 +136,12 @@ Custom extensions:
     and password, then solve a CAPTCHA. The CAPTCHA is checked before the page
     says whether a username or email is taken. At most 3 sign-ups per hour may
     be started for one email address, so nobody's mailbox can be flooded.
-  * Invitation: an admin enters the person's email on
-    /monitoring/invitations/; that address gets a single-use link.
+  * Invitation: a single-use link for one email address, made in code with
+    Invitation.create_for(). There is no admin page for it: public sign-up
+    is the normal way in.
   * The link holds a random 256-bit token; only its SHA-256 is stored, the
     email is encrypted, and it expires after INVITE_TTL_HOURS (48). A new
-    invitation to the same address cancels the old link; admins can revoke.
+    invitation to the same address cancels the old link.
     Opening it moves the token into the session and off the URL, and the
     token is masked in the audit log path.
   * The invitee picks a username and password; the email is fixed by the
@@ -264,7 +264,11 @@ Custom extensions:
   * Admin-role dashboard: 24-hour stats, Chart.js charts (served locally, no CDN),
     top failing IPs, blocked IPs with unblock, recent events. Non-admin
     access attempts are logged. Each figure there and on
-    the Honeypot page links to the events behind it.
+    the Honeypot page links to the events behind it; figures on the Users page
+    link to those accounts, and usernames in the logs to that person's page.
+  * My account shows when the account was created, the last and previous
+    sign-in, when the password was changed and when it expires. Change
+    password and Two-factor open from here, not from the top bar.
   * Users see their own recent account activity on their dashboard, with a
     warning if wrong passwords were entered in the last 24 hours. Admins see
     the same count, and when a lock ends, on the Users page (locked accounts

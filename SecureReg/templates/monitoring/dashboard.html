@@ -8,12 +8,12 @@
 </div>
 
 <div class="scoreboard">
-  <a class="score" href="{% url 'monitoring:events' %}?type=login_success&amp;period=24h"><span class="score-num" data-stat="logins_ok">{{ stats.logins_ok }}</span><span class="score-label">Successful sign-ins</span></a>
-  <a class="score" href="{% url 'monitoring:events' %}?type=login_failed&amp;period=24h"><span class="score-num warn" data-stat="logins_failed">{{ stats.logins_failed }}</span><span class="score-label">Failed sign-ins</span></a>
-  <a class="score" href="{% url 'monitoring:events' %}?type=registration_success&amp;period=24h"><span class="score-num" data-stat="registrations">{{ stats.registrations }}</span><span class="score-label">New accounts</span></a>
-  <a class="score" href="{% url 'monitoring:events' %}?type=account_locked&amp;period=24h"><span class="score-num warn" data-stat="lockouts">{{ stats.lockouts }}</span><span class="score-label">Account lockouts</span></a>
-  <a class="score" href="{% url 'monitoring:events' %}?severity=critical&amp;period=24h"><span class="score-num danger" data-stat="alerts">{{ stats.alerts }}</span><span class="score-label">Critical alerts</span></a>
-  <a class="score" href="#blocked-ips"><span class="score-num danger" data-stat="blocked_ips">{{ stats.blocked_ips }}</span><span class="score-label">IPs blocked now</span></a>
+  <a class="score" href="{% url 'monitoring:events' %}?type=login_success&amp;period=24h"><span class="score-num{% if not stats.logins_ok %} zero{% endif %}" data-stat="logins_ok">{{ stats.logins_ok }}</span><span class="score-label">Successful sign-ins</span></a>
+  <a class="score" href="{% url 'monitoring:events' %}?type=login_failed&amp;period=24h"><span class="score-num warn{% if not stats.logins_failed %} zero{% endif %}" data-stat="logins_failed">{{ stats.logins_failed }}</span><span class="score-label">Failed sign-ins</span></a>
+  <a class="score" href="{% url 'monitoring:events' %}?type=registration_success&amp;period=24h"><span class="score-num{% if not stats.registrations %} zero{% endif %}" data-stat="registrations">{{ stats.registrations }}</span><span class="score-label">New accounts</span></a>
+  <a class="score" href="{% url 'monitoring:events' %}?type=account_locked&amp;period=24h"><span class="score-num warn{% if not stats.lockouts %} zero{% endif %}" data-stat="lockouts">{{ stats.lockouts }}</span><span class="score-label">Account lockouts</span></a>
+  <a class="score" href="{% url 'monitoring:events' %}?severity=critical&amp;period=24h"><span class="score-num danger{% if not stats.alerts %} zero{% endif %}" data-stat="alerts">{{ stats.alerts }}</span><span class="score-label">Critical alerts</span></a>
+  <a class="score" href="#blocked-ips"><span class="score-num danger{% if not stats.blocked_ips %} zero{% endif %}" data-stat="blocked_ips">{{ stats.blocked_ips }}</span><span class="score-label">IPs blocked now</span></a>
 </div>
 
 <section class="panel" aria-labelledby="locked-h"><h2 id="locked-h">Locked accounts</h2>
@@ -42,7 +42,7 @@
       {% for e in recent_events %}{% include "monitoring/_feed_item.html" %}{% empty %}<li class="feed-empty">Waiting for the first event.</li>{% endfor %}
     </ol>
   </section>
-  <div>
+  <div class="stack">
     <section class="panel" id="blocked-ips"><h2>Blocked IP addresses</h2>
       <div class="table-wrap"><table>
         <thead><tr><th>IP</th><th>Reason</th><th>Until</th><th><span class="sr-only">Action</span></th></tr></thead>

@@ -149,7 +149,7 @@ def invite_link(request, token):
     if invitation is None:
         log_event(request, "invite_invalid", severity="warning")
         messages.error(request, "This invitation link is not valid. It may have expired, been used already or "
-                                "been replaced by a newer one. Ask the administrator to send a new invitation.")
+                                "been replaced by a newer one. You can create an account without an invitation.")
         return redirect("accounts:login")
     email_otp.clear(request.session)
     invites.remember(request.session, token)
@@ -199,7 +199,7 @@ def _create_account(request, verified):
                 if invitation is None or not invitation.is_usable():
                     invites.forget(request.session)
                     log_event(request, "registration_failed", username=username, fields="invite")
-                    messages.error(request, "Your invitation is no longer valid. Ask the administrator for a new one.")
+                    messages.error(request, "Your invitation is no longer valid. You can create an account without one.")
                     return redirect("accounts:login")
                 invitation.used_at = timezone.now()
                 invitation.used_by = username
@@ -356,7 +356,7 @@ def verify_2fa(request):
         elif len(code) > settings.TOTP_DIGITS and BackupCode.consume(user, code):
             method = "password+backup_code"
             remaining = user.backup_codes.filter(used_at__isnull=True).count()
-            messages.warning(request, f"Backup code used. {remaining} left. You can get new ones on the Two-factor page.")
+            messages.warning(request, f"Backup code used. {remaining} left. You can get new ones from My account.")
 
         if method:
             nxt = pending.get("next") or "accounts:dashboard"
@@ -393,13 +393,19 @@ def dashboard(request):
     # SECURITY: honeypot and IDS records are for admins only. An attacker typing
     # this username into a decoy login is logged under the username, but the
     # user must not see trap details (and so cannot learn how the traps work).
-    activity = (SecurityEvent.objects.for_username(request.user.username)
-                .exclude(event_type__in=ADMIN_ONLY_EVENTS)[:12])
+    user = request.user
+    events = SecurityEvent.objects.for_username(user.username)
+    # The newest sign-in is this one; the one before it is what shows a stranger was here.
+    earlier = events.filter(event_type="login_success", timestamp__lt=user.last_login or timezone.now())
+    age = timezone.now() - user.password_changed_at
+    protections = [True, user.totp_enabled, bool(user.email)]
     return render(request, "accounts/dashboard.html", {
-        "activity": activity,
-        "wrong_passwords": SecurityEvent.objects.wrong_passwords_24h([request.user.username])
-                                                .get(request.user.username.lower(), 0),
-        "backup_codes_left": request.user.backup_codes.filter(used_at__isnull=True).count(),
+        "activity": events.exclude(event_type__in=ADMIN_ONLY_EVENTS)[:8],
+        "previous_sign_in": earlier.first(),
+        "password_life_left": max(0, 100 - int(100 * age / settings.PASSWORD_MAX_AGE)),   # per cent
+        "protections": sorted(protections, reverse=True), "protections_on": sum(protections),
+        "wrong_passwords": SecurityEvent.objects.wrong_passwords_24h([user.username]).get(user.username.lower(), 0),
+        "backup_codes_left": user.backup_codes.filter(used_at__isnull=True).count(),
     })
 
 
@@ -429,7 +435,7 @@ def change_password(request):
         log_event(request, "password_change_failed", username=request.user.username, severity="warning",
                   fields=",".join(sorted(form.errors.keys())))
     return render(request, "accounts/change_password.html", {
-        "form": form,
+        "form": form, "history_count": settings.PASSWORD_HISTORY_COUNT,
         "code_minutes_left": password_code.minutes_left(request.session, request.user),
         "resend_wait": password_code.resend_wait(request.session, request.user),
         "masked_email": email_otp.mask_email(request.user.email) if request.user.email else "",

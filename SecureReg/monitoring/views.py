@@ -6,26 +6,23 @@ accounts/permissions.py (role-based access control).
 import ipaddress
 from datetime import timedelta
 
-from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.db.models import Case, Count, Q, Value, When
-from django.db.models.functions import TruncHour
+from django.db.models.functions import Lower, TruncHour
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from accounts import crypto, invites
-from accounts.models import Invitation
+from accounts import crypto
 from accounts.permissions import ROLE_PERMISSIONS, permission_required
-from accounts.ratelimit import rate_limit
 
 from .audit import log_event
-from .forms import HoneypotConfigForm, InviteForm
+from .forms import HoneypotConfigForm
 from .ids import HONEYPOT_EVENTS, block_ip
 from .labels import details_text, event_label
 from .models import BlockedIP, HoneypotConfig, SecurityEvent
@@ -43,6 +40,18 @@ def _add_wrong_passwords(users):
     return users
 
 
+def _link_users(events):
+    """The events as a list, each with .user_url: the admin page of the account it was logged under.
+    None if no such account exists (deleted, or a name an attacker made up). One query for all."""
+    events = list(events)
+    names = {e.username.lower() for e in events if e.username}
+    pks = dict(User.objects.annotate(name=Lower("username")).filter(name__in=names).values_list("name", "pk"))
+    for e in events:
+        pk = pks.get(e.username.lower())
+        e.user_url = reverse("monitoring:user_detail", args=[pk]) if pk else None
+    return events
+
+
 def _last_event_id():
     """Newest event on the page, so the live feed asks only for later ones."""
     return SecurityEvent.objects.order_by("-id").values_list("id", flat=True).first() or 0
@@ -55,7 +64,7 @@ def dashboard(request):
     last24 = SecurityEvent.objects.filter(timestamp__gte=now - timedelta(hours=24))
     context = {
         "stats": _stats_24h(now),
-        "recent_events": SecurityEvent.objects.all()[:25],
+        "recent_events": _link_users(SecurityEvent.objects.all()[:25]),
         "last_id": _last_event_id(),
         "blocked": BlockedIP.objects.filter(blocked_until__gt=now),
         "locked_users": _add_wrong_passwords(User.objects.filter(locked_until__gt=now).order_by("-locked_until")[:20]),
@@ -162,7 +171,7 @@ def _event_json(e):
     local = timezone.localtime(e.timestamp)
     return {"id": e.id, "time": local.strftime("%H:%M:%S"), "date": f"{local.day} {local:%b}",
             "severity": e.severity, "type": e.event_type, "label": event_label(e.event_type),
-            "username": e.username, "ip": e.ip_address or "", "path": e.path,
+            "username": e.username, "user_url": e.user_url, "ip": e.ip_address or "", "path": e.path,
             "details": details_text(e.details), "admin_test": e.details.get("admin_test") == "yes"}
 
 
@@ -184,7 +193,7 @@ def live_api(request):
     events = SecurityEvent.objects.filter(id__gt=after)
     if scope == "honeypot":
         events = events.filter(event_type__in=HONEYPOT_EVENTS)
-    events = list(events.order_by("-id")[:25])
+    events = _link_users(events.order_by("-id")[:25])
     now = timezone.now()
     resp = JsonResponse({
         "server_time": timezone.localtime(now).strftime("%H:%M:%S"),
@@ -219,8 +228,9 @@ def users_list(request):
         if "@" in q:   # emails are encrypted: exact match through the blind index
             cond |= Q(email_index=crypto.blind_index(q))
         users = users.filter(cond)
+    is_admin = Q(role="admin") | Q(is_superuser=True)   # same rule as the "Admins" figure
     if role in ("user", "admin"):
-        users = users.filter(role=role)
+        users = users.filter(is_admin if role == "admin" else ~is_admin)
     by_status = {
         "active": Q(is_active=True), "inactive": Q(is_active=False), "locked": Q(locked_until__gt=now),
         "2fa": Q(totp_enabled=True), "no2fa": Q(totp_enabled=False),
@@ -230,7 +240,7 @@ def users_list(request):
     page, qs = _page(request, users, 25)
     page.object_list = _add_wrong_passwords(page.object_list)
     totals = User.objects.aggregate(
-        total=Count("id"), admins=Count("id", filter=Q(role="admin") | Q(is_superuser=True)),
+        total=Count("id"), admins=Count("id", filter=is_admin),
         inactive=Count("id", filter=Q(is_active=False)), locked=Count("id", filter=Q(locked_until__gt=now)),
         with_2fa=Count("id", filter=Q(totp_enabled=True)))
     return render(request, "monitoring/users.html", {
@@ -255,7 +265,7 @@ def user_detail(request, pk):
                     key=lambda e: (e.timestamp, e.id), reverse=True)[:50]
     return render(request, "monitoring/user_detail.html", {
         "target": target,
-        "events": events,
+        "events": _link_users(events),
         "is_self": target.pk == request.user.pk,
         "wrong_24h": SecurityEvent.objects.wrong_passwords_24h([target.username]).get(target.username.lower(), 0),
         "backup_codes_left": target.backup_codes.filter(used_at__isnull=True).count(),
@@ -328,9 +338,8 @@ def user_action(request, pk):
 @require_POST   # SECURITY: POST-only, so CSRF-protected
 def delete_user(request, pk):
     """
-    Permanently delete an account. Its password history and backup codes go with it (CASCADE);
-    invitations it sent are kept (invited_by -> NULL). The audit log keeps every past event,
-    because events store the username as text, not a link to the account.
+    Permanently delete an account. Its password history and backup codes go with it (CASCADE).
+    The audit log keeps every past event, because events store the username as text, not a link to the account.
     """
     target = get_object_or_404(User, pk=pk)
     back = redirect("monitoring:user_detail", pk=target.pk)
@@ -350,48 +359,6 @@ def delete_user(request, pk):
               target=username, role=target.role)
     messages.success(request, f"Account {username} deleted.")
     return redirect("monitoring:users")
-
-
-@permission_required("users.manage")
-@require_http_methods(["GET", "POST"])
-@rate_limit("send_invite", methods=("POST",))
-def invitations(request):
-    """
-    The ONLY way to add a user: the admin enters their email, and they get a
-    single-use sign-up link. The raw link exists only in that email.
-    """
-    form = InviteForm(request.POST or None)
-    if request.method == "POST" and form.is_valid():
-        email = form.cleaned_data["email"]
-        invitation, token = Invitation.create_for(email, request.user, settings.INVITE_TTL_HOURS)
-        link = request.build_absolute_uri(reverse("accounts:invite_link", args=[token]))
-        if invites.send_invite_email(email, link, request.user.username):
-            log_event(request, "invite_sent", username=request.user.username, invite=invitation.pk)
-            messages.success(request, f"Invitation sent to {email}. The link works once, for "
-                                      f"{settings.INVITE_TTL_HOURS} hours.")
-            if settings.EMAIL_BACKEND.endswith("console.EmailBackend"):
-                messages.info(request, "Development mode: no email server is set up, so the email was printed "
-                                       "in the terminal where runserver is running.")
-        else:
-            invitation.delete()   # a link nobody received must not stay valid
-            log_event(request, "invite_send_failed", username=request.user.username, severity="warning")
-            messages.error(request, "The invitation email could not be sent. Check EMAIL_HOST_USER and "
-                                    "EMAIL_HOST_PASSWORD in .env, then try again.")
-        return redirect("monitoring:invitations")
-    page, qs = _page(request, Invitation.objects.select_related("invited_by"), 25)
-    return render(request, "monitoring/invitations.html", {"form": form, "page": page, "qs": qs,
-                                                           "hours": settings.INVITE_TTL_HOURS})
-
-
-@permission_required("users.manage")
-@require_POST
-def revoke_invite(request, pk):
-    invitation = get_object_or_404(Invitation, pk=pk, used_at__isnull=True)
-    email = invitation.email
-    invitation.delete()
-    log_event(request, "invite_revoked", username=request.user.username, severity="warning", invite=pk)
-    messages.success(request, f"Invitation for {email} revoked. Its link no longer works.")
-    return redirect("monitoring:invitations")
 
 
 @permission_required("events.view_all")
@@ -416,6 +383,7 @@ def events_list(request):
             cond |= Q(ip_address__startswith=q)
         events = events.filter(cond)
     page, qs = _page(request, events, 50)
+    page.object_list = _link_users(page.object_list)
     return render(request, "monitoring/events.html", {
         "page": page, "qs": qs, "types": _event_types(), "etype": etype, "severity": severity, "last24": last24,
         "q": q})
@@ -447,7 +415,7 @@ def honeypot(request):
         "form": form,
         "config": config,
         "stats": _stats_24h(now),
-        "recent": hits[:25],
+        "recent": _link_users(hits[:25]),
         "last_id": _last_event_id(),
         "top_ips": (hits.exclude(ip_address=None).values("ip_address").annotate(n=Count("id")).order_by("-n")[:8]),
         "top_usernames": (hits.filter(event_type="honeypot_trap_login").exclude(username="")
@@ -474,12 +442,12 @@ def csrf_failure(request, reason=""):
 
 
 def error_403(request, exception=None):
-    return _error_page(request, 403, "Access denied.")
+    return _error_page(request, 403, "Your account doesn't have permission for this. If you think it should, ask an administrator.")
 
 
 def error_404(request, exception=None):
-    return _error_page(request, 404, "Page not found.")
+    return _error_page(request, 404, "The link may be old, or the address may have a typing mistake.")
 
 
 def error_500(request):
-    return _error_page(request, 500, "Something went wrong.")
+    return _error_page(request, 500, "The problem is on our side. Please try again in a few minutes.")

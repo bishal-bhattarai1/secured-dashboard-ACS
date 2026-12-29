@@ -29,11 +29,11 @@
   <div class="table-wrap"><table>
     <thead><tr><th>Time</th><th>Event</th><th>User</th><th>IP</th><th>Page</th><th>Details</th></tr></thead>
     <tbody>{% for e in page %}
-      <tr><td>{{ e.timestamp|date:"j M, H:i:s" }}</td>
+      <tr><td class="nowrap">{{ e.timestamp|date:"j M, H:i:s" }}</td>
         <td><span class="badge badge-{{ e.severity }}">{{ e.severity }}</span> {{ e.event_type|event_label }}<br><code class="muted small">{{ e.event_type }}</code></td>
-        <td>{{ e.username|default:"-" }}</td><td>{% if e.ip_address %}<code>{{ e.ip_address }}</code>{% else %}-{% endif %}</td>
+        <td>{% if e.user_url %}<a href="{{ e.user_url }}">{{ e.username }}</a>{% else %}{{ e.username|default:"-" }}{% endif %}</td><td>{% if e.ip_address %}<code>{{ e.ip_address }}</code>{% else %}-{% endif %}</td>
         <td class="small">{{ e.path|default:"-" }}</td>
-        <td class="small">{% for k, v in e.details.items %}{{ k }}={{ v }} {% endfor %}</td></tr>
+        <td class="small">{% for k, v in e.details.items %}<span class="detail"><span class="muted">{{ k|detail_label }}</span> {{ v }}</span>{% empty %}<span class="muted">-</span>{% endfor %}</td></tr>
     {% empty %}<tr><td colspan="6" class="muted">No events match these filters.</td></tr>{% endfor %}</tbody>
   </table></div>
   {% include "monitoring/_pager.html" %}

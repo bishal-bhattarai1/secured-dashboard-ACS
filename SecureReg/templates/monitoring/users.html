@@ -4,15 +4,14 @@
 {% block content %}
 <div class="admin-head">
   <div><h1>Users</h1><p class="muted">Every account. Passwords and 2FA secrets are never shown.</p></div>
-  <a class="btn btn-small" href="{% url 'monitoring:invitations' %}">Invite a user</a>
 </div>
 
 <div class="scoreboard">
-  <div class="score"><span class="score-num">{{ totals.total }}</span><span class="score-label">Accounts</span></div>
-  <div class="score"><span class="score-num">{{ totals.admins }}</span><span class="score-label">Admins</span></div>
-  <div class="score"><span class="score-num">{{ totals.with_2fa }}</span><span class="score-label">With two-factor</span></div>
-  <div class="score"><span class="score-num warn">{{ totals.locked }}</span><span class="score-label">Locked now</span></div>
-  <div class="score"><span class="score-num danger">{{ totals.inactive }}</span><span class="score-label">Deactivated</span></div>
+  <a class="score" href="{% url 'monitoring:users' %}"><span class="score-num{% if not totals.total %} zero{% endif %}" data-stat="users_total">{{ totals.total }}</span><span class="score-label">Accounts</span></a>
+  <a class="score" href="{% url 'monitoring:users' %}?role=admin"><span class="score-num{% if not totals.admins %} zero{% endif %}" data-stat="users_admins">{{ totals.admins }}</span><span class="score-label">Admins</span></a>
+  <a class="score" href="{% url 'monitoring:users' %}?status=2fa"><span class="score-num{% if not totals.with_2fa %} zero{% endif %}" data-stat="users_with_2fa">{{ totals.with_2fa }}</span><span class="score-label">With two-factor</span></a>
+  <a class="score" href="{% url 'monitoring:users' %}?status=locked"><span class="score-num warn{% if not totals.locked %} zero{% endif %}" data-stat="users_locked">{{ totals.locked }}</span><span class="score-label">Locked now</span></a>
+  <a class="score" href="{% url 'monitoring:users' %}?status=inactive"><span class="score-num danger{% if not totals.inactive %} zero{% endif %}" data-stat="users_inactive">{{ totals.inactive }}</span><span class="score-label">Deactivated</span></a>
 </div>
 
 <section class="panel">

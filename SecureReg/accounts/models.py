@@ -1,8 +1,8 @@
 """
 accounts/models.py - custom user model, password history and 2FA backup codes.
 
-Anyone can sign up on the public form; an admin can also send a single-use
-invitation link (Invitation below). Both make normal users only.
+Anyone can sign up on the public form; a single-use invitation link (Invitation
+below) also works. Both make normal users only.
 
 All database access goes through the Django ORM - no raw SQL anywhere. The
 ORM always sends values as bound parameters, separately from the SQL text,
@@ -222,7 +222,7 @@ class Invitation(models.Model):
 
     SECURITY: the link holds a random 256-bit token and only its SHA-256 is
     stored. It works once, expires after INVITE_TTL_HOURS, and a newer
-    invitation to the same address (or "Revoke") cancels it.
+    invitation to the same address cancels it.
     """
     email_encrypted = models.TextField(editable=False)
     email_index = models.CharField(max_length=64, db_index=True, editable=False)
