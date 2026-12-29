@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  {# SECURITY: no inline <script> or <style> anywhere - the strict CSP would block them. #}
+  <!-- {# SECURITY: no inline <script> or <style> anywhere - the strict CSP would block them. #} -->
   <title>{% block title %}SecureReg{% endblock %} | SecureReg</title>
   <link rel="preload" href="{% static 'fonts/inter/inter-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
   <link rel="icon" type="image/svg+xml" href="{% static 'img/favicon.svg' %}">
@@ -46,7 +46,7 @@
     {% include "partials/messages.html" %}
     {% block content %}{% endblock %}
   </main>
-  <footer class="footer">SecureReg, a secure user registration system for CET324 Advanced Cyber Security.</footer>
+  <footer class="footer">Advanced Cyber Security.</footer>
   {% endblock %}
   {% block scripts %}{% endblock %}
 </body>

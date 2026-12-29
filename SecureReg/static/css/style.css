@@ -217,7 +217,7 @@ input.otp-input { font-family: var(--mono); font-size: 1.9rem; letter-spacing: .
 }
 @media (max-width: 480px) { .nav-who { display: none; } }
 .container { width: 100%; max-width: 1080px; margin: 2.25rem auto; padding: 0 clamp(1rem, 4vw, 2rem); flex: 1; }
-.footer { color: var(--muted); font-size: var(--t-xs); padding: 1.5rem clamp(1rem, 4vw, 2.5rem); }
+.footer { color: var(--muted); font-size: var(--t-xs); text-align: center; padding: 1.5rem clamp(1rem, 4vw, 2.5rem); }
 body > .footer { width: 100%; max-width: 1080px; margin: 0 auto; padding-inline: clamp(1rem, 4vw, 2rem); }
 .page-head { margin-bottom: 1.5rem; }
 .page-head h1 { margin-bottom: .3rem; font-size: 1.8rem; }
