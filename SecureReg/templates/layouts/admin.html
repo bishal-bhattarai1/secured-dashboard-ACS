@@ -3,7 +3,7 @@
 {% block shell %}
 <div class="admin">
   <aside class="sidebar">
-    {% include "partials/brand.html" %}
+    <div class="side-top">{% include "partials/brand.html" %}{% include "partials/theme_toggle.html" %}</div>
     <p class="side-section">Admin panel</p>
     {% with n=request.resolver_match.url_name %}
     <nav class="side-nav" aria-label="Admin panel">

@@ -1,61 +1,102 @@
 {% extends "base.html" %}
 {% load static %}
 {% block title %}Two-factor authentication{% endblock %}
-{% block container_class %}narrow{% endblock %}
+{% block container_class %}medium{% endblock %}
 {% block content %}
-<div class="page-head">
-  <h1>Two-factor authentication</h1>
-  {% if enabled %}<p class="lede"><span class="badge badge-ok">On</span> Signing in needs your password and a code from your phone.</p>
-  {% else %}<p class="lede">After your password, sign-in will also ask for a code from an app on your phone. Setup takes about a minute.</p>{% endif %}
-</div>
-<section class="panel">
-  {% if enabled %}
-    <h2>Turn off two-factor</h2>
-    <p class="muted small">To make sure it's you, enter your password and a current code.</p>
-    <form method="post" action="{% url 'accounts:disable_2fa' %}" novalidate>
-      {% csrf_token %}
-      {% include "accounts/_field.html" with field=disable_form.password %}
-      {% include "accounts/_field.html" with field=disable_form.code %}
-      <button type="submit" class="btn btn-danger btn-block">Turn off two-factor authentication</button>
-    </form>
-  {% else %}
-    <ol class="setup-steps">
-      <li class="setup-step">
-        <span class="setup-num" aria-hidden="true">1</span>
-        <div class="setup-body">
-          <h2>Get an authenticator app</h2>
-          <p class="muted">Any of these work: Google Authenticator, Microsoft Authenticator or Authy. Skip this if you already have one.</p>
-        </div>
-      </li>
-      <li class="setup-step">
-        <span class="setup-num" aria-hidden="true">2</span>
-        <div class="setup-body">
-          <h2>Scan this QR code with the app</h2>
-          <div class="qr-pair">
-            <img class="qr-code" src="{{ qr }}" alt="QR code for your authenticator app" width="176" height="176">
-            <div class="qr-manual">
-              <p class="small muted">Can't scan it? Choose "Enter a setup key" in the app and type this key:</p>
-              <p class="secret-key" aria-label="Setup key {{ secret }}">{% for g in secret_groups %}<span>{{ g }}</span>{% endfor %}</p>
-              <button type="button" class="btn btn-secondary btn-small" id="copy-secret" data-secret="{{ secret|cut:' ' }}" hidden>Copy key</button>
-              <span class="small copy-note" id="copy-note" role="status"></span>
-            </div>
-          </div>
-        </div>
-      </li>
-      <li class="setup-step">
-        <span class="setup-num" aria-hidden="true">3</span>
-        <div class="setup-body">
-          <h2>Enter the code the app shows</h2>
-          <form method="post" novalidate>
-            {% csrf_token %}
-            {% include "accounts/_field.html" with field=form.code %}
-            <p class="small muted">The code changes every 30 seconds. If it's rejected, wait for the next one.</p>
-            <button type="submit" class="btn btn-block">Turn on two-factor</button>
-          </form>
-        </div>
-      </li>
-    </ol>
-  {% endif %}
+{% if enabled %}
+<div class="page-head"><h1>Two-factor authentication</h1></div>
+<section class="panel tfa-status">
+  <span class="tfa-shield" aria-hidden="true">
+    <svg viewBox="0 0 24 24"><path d="M12 2.5 20 5.4v6c0 5-3.4 8.7-8 10.1-4.6-1.4-8-5.1-8-10.1v-6Z" fill="currentColor" opacity=".18"/><path d="M12 2.5 20 5.4v6c0 5-3.4 8.7-8 10.1-4.6-1.4-8-5.1-8-10.1v-6ZM8.3 12l2.6 2.6 4.8-5.1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </span>
+  <div>
+    <h2>Your account is protected <span class="badge badge-ok">On</span></h2>
+    <p class="muted">Signing in needs your password and a code from your phone, so a stolen password is not enough.</p>
+  </div>
 </section>
+
+<section class="panel tfa-options">
+  {# <details>: the forms stay folded away until needed, with no JavaScript. Same name = only one is open. #}
+  <details name="tfa">
+    <summary>
+      <span class="tfa-option"><strong>Backup codes</strong>
+        <span class="muted small">{% if backup_codes_left %}{{ backup_codes_left }} of {{ backup_codes_total }} left. Each signs you in once if you lose your phone.{% else %}None left. Get a new set in case you lose your phone.{% endif %}</span>
+        <span class="pips" aria-hidden="true">{% for left in backup_code_pips %}<i{% if left %} class="on"{% endif %}></i>{% endfor %}</span></span>
+      <span class="btn btn-secondary btn-small">Get new codes</span>
+    </summary>
+    <form method="post" action="{% url 'accounts:new_backup_codes' %}" class="tfa-form" novalidate>
+      {% csrf_token %}
+      <p class="muted small">Saved codes can't be shown again, but you can make a new set. The old codes then stop working.</p>
+      <div class="tfa-fields">
+        {% include "accounts/_password_field.html" with field=codes_form.password %}
+        {% include "accounts/_field.html" with field=codes_form.code %}
+      </div>
+      <button type="submit" class="btn">Show me new backup codes</button>
+    </form>
+  </details>
+  <details name="tfa">
+    <summary>
+      <span class="tfa-option"><strong>Turn off two-factor</strong>
+        <span class="muted small">Your password alone would then be enough to sign in. Not recommended.</span></span>
+      <span class="btn btn-secondary btn-small tfa-off">Turn off</span>
+    </summary>
+    <form method="post" action="{% url 'accounts:disable_2fa' %}" class="tfa-form" novalidate>
+      {% csrf_token %}
+      <p class="muted small">To make sure it's you, enter your password and a current code. Your backup codes are deleted too.</p>
+      <div class="tfa-fields">
+        {% include "accounts/_password_field.html" with field=disable_form.password %}
+        {% include "accounts/_field.html" with field=disable_form.code %}
+      </div>
+      <button type="submit" class="btn btn-danger">Turn off two-factor</button>
+    </form>
+  </details>
+</section>
+{% else %}
+<div class="page-head">
+  <h1>Turn on two-factor</h1>
+  <p class="lede">Sign-in will also ask for a code from your phone, so a stolen password is not enough. It takes about a minute.</p>
+</div>
+<section class="panel tfa-setup">
+  <ol class="setup-steps">
+    <li class="setup-step">
+      <span class="setup-num" aria-hidden="true">1</span>
+      <div class="setup-body">
+        <h2>Get an authenticator app</h2>
+        <p class="muted small">On your phone. Skip this if you already have one.</p>
+        <ul class="app-list"><li>Google Authenticator</li><li>Microsoft Authenticator</li><li>Authy</li></ul>
+      </div>
+    </li>
+    <li class="setup-step">
+      <span class="setup-num" aria-hidden="true">2</span>
+      <div class="setup-body">
+        <h2>Scan the QR code</h2>
+        <p class="muted small">In the app, press <strong>+</strong> and point the camera at the code.</p>
+      </div>
+    </li>
+    <li class="setup-step">
+      <span class="setup-num" aria-hidden="true">3</span>
+      <div class="setup-body">
+        <h2>Enter the 6-digit code</h2>
+        <p class="muted small">The app shows a new one every 30 seconds.</p>
+        <form method="post" novalidate>
+          {% csrf_token %}
+          {% include "accounts/_field.html" with field=form.code %}
+          <button type="submit" class="btn btn-block">Turn on two-factor</button>
+        </form>
+      </div>
+    </li>
+  </ol>
+  <div class="qr-card">
+    <img class="qr-code" src="{{ qr }}" alt="QR code for your authenticator app" width="208" height="208">
+    <details class="qr-manual">
+      <summary>Can't scan it?</summary>
+      <p class="small muted">Choose "Enter a setup key" in the app and type this key:</p>
+      <p class="secret-key" aria-label="Setup key {{ secret }}">{% for g in secret_groups %}<span>{{ g }}</span>{% endfor %}</p>
+      <button type="button" class="btn btn-secondary btn-small" id="copy-secret" data-secret="{{ secret|cut:' ' }}" hidden>Copy key</button>
+      <span class="small copy-note" id="copy-note" role="status"></span>
+    </details>
+  </div>
+</section>
+{% endif %}
 {% endblock %}
-{% block scripts %}{% if not enabled %}<script src="{% static 'js/copy_secret.js' %}"></script>{% endif %}{% endblock %}
+{% block scripts %}{% if enabled %}<script src="{% static 'js/strength.js' %}"></script>{% else %}<script src="{% static 'js/copy_secret.js' %}"></script>{% endif %}{% endblock %}

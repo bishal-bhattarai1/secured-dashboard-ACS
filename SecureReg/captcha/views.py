@@ -13,11 +13,13 @@ from . import service
 @rate_limit("captcha")   # SECURITY: stops bots harvesting images to train a solver
 def new_challenge(request):
     """
-    GET /captcha/new/?type=text|math|grid|slider -> a fresh challenge as JSON,
-    images inline as base64 PNG data URIs. The id is bound to this session.
+    GET /captcha/new/ -> a check of a random type (photos, text, math or
+    slider), never the type this session saw last. Nobody can ask for one
+    particular type. JSON with the images inline as base64 data URIs; the id
+    is bound to this session.
     The answer is NEVER in the response.
     """
-    challenge = service.create_challenge(request.GET.get("type"), session=request.session)
+    challenge = service.create_challenge(session=request.session)
     resp = JsonResponse(challenge.payload)
     resp["Cache-Control"] = "no-store"   # each challenge must be fetched fresh
     return resp

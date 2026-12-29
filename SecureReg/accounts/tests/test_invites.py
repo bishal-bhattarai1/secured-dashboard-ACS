@@ -1,4 +1,4 @@
-"""Sign-up by admin invitation only, and admin-only visibility of honeypot records."""
+"""Sign-up by admin invitation, and admin-only visibility of honeypot records."""
 import re
 from datetime import timedelta
 from unittest import mock
@@ -7,7 +7,7 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
 from django.test import TestCase
-from django.urls import NoReverseMatch, reverse
+from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import Invitation
@@ -21,6 +21,7 @@ INVITE_PAGE = reverse("monitoring:invitations")
 SIGNUP = reverse("accounts:signup")
 VERIFY = reverse("accounts:verify_email")
 LOGIN = reverse("accounts:login")
+REGISTER = reverse("accounts:register")
 
 
 def link_from_email(index=-1):
@@ -44,13 +45,8 @@ class InvitationFlowTests(TestCase):
                 **bot_fields(self.client), **extra}
         return self.client.post(SIGNUP, data)
 
-    # ------------------------------------------------------- no public sign-up
-    def test_no_public_registration(self):
-        with self.assertRaises(NoReverseMatch):
-            reverse("accounts:register")
-        self.assertEqual(self.client.get("/accounts/register/").status_code, 404)
-        self.assertRedirects(self.client.get(SIGNUP), LOGIN)          # no invitation in this browser
-        self.assertNotContains(self.client.get(LOGIN), "Create an account")
+    def test_invite_form_needs_an_invitation(self):
+        self.assertRedirects(self.client.get(SIGNUP), REGISTER)       # none in this browser: the public form
 
     def test_only_admin_can_invite(self):
         self.client.force_login(self.user)
@@ -121,7 +117,7 @@ class InvitationFlowTests(TestCase):
         invitation, token = Invitation.create_for("late@gmail.com", self.admin, 48)
         Invitation.objects.filter(pk=invitation.pk).update(expires_at=timezone.now() - timedelta(seconds=1))
         self.assertRedirects(self.client.get(reverse("accounts:invite_link", args=[token])), LOGIN)
-        self.assertRedirects(self.client.get(SIGNUP), LOGIN)
+        self.assertRedirects(self.client.get(SIGNUP), REGISTER)
 
     def test_wrong_token_rejected(self):
         Invitation.create_for("x@gmail.com", self.admin, 48)

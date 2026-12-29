@@ -8,11 +8,11 @@
 </div>
 
 <div class="scoreboard">
-  <div class="score"><span class="score-num warn" data-stat="hp_hits">{{ stats.hp_hits }}</span><span class="score-label">Hits, last 24 hours</span></div>
-  <div class="score"><span class="score-num danger" data-stat="hp_logins">{{ stats.hp_logins }}</span><span class="score-label">Decoy login attempts</span></div>
-  <div class="score"><span class="score-num danger" data-stat="hp_form">{{ stats.hp_form }}</span><span class="score-label">Hidden field filled</span></div>
-  <div class="score"><span class="score-num danger" data-stat="blocked_ips">{{ stats.blocked_ips }}</span><span class="score-label">IPs blocked now</span></div>
-  <div class="score"><span class="score-num" data-stat="hp_total">{{ stats.hp_total }}</span><span class="score-label">Hits, all time</span></div>
+  <a class="score" href="{% url 'monitoring:events' %}?type=honeypot&amp;period=24h"><span class="score-num warn" data-stat="hp_hits">{{ stats.hp_hits }}</span><span class="score-label">Hits, last 24 hours</span></a>
+  <a class="score" href="{% url 'monitoring:events' %}?type=honeypot_trap_login&amp;period=24h"><span class="score-num danger" data-stat="hp_logins">{{ stats.hp_logins }}</span><span class="score-label">Decoy login attempts</span></a>
+  <a class="score" href="{% url 'monitoring:events' %}?type=honeypot_triggered&amp;period=24h"><span class="score-num danger" data-stat="hp_form">{{ stats.hp_form }}</span><span class="score-label">Hidden field filled</span></a>
+  <a class="score" href="{% url 'monitoring:dashboard' %}#blocked-ips"><span class="score-num danger" data-stat="blocked_ips">{{ stats.blocked_ips }}</span><span class="score-label">IPs blocked now</span></a>
+  <a class="score" href="{% url 'monitoring:events' %}?type=honeypot"><span class="score-num" data-stat="hp_total">{{ stats.hp_total }}</span><span class="score-label">Hits, all time</span></a>
 </div>
 
 <div class="grid grid-2-1">

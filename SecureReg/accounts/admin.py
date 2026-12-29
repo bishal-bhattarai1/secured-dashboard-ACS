@@ -4,8 +4,8 @@ accounts/admin.py - user management in the Django admin.
 SECURITY:
 - Secrets (TOTP secret, encrypted email, blind index, password hash) are
   read-only or hidden, so an administrator cannot view or overwrite them.
-- Email is shown (decrypted) but is READ-ONLY: it is fixed by the
-  invitation the account was created from (see User.email).
+- Email is shown (decrypted) but is READ-ONLY: it is fixed when
+  the account is created (see User.email).
 """
 from django import forms
 from django.contrib import admin
@@ -18,7 +18,7 @@ from .models import BackupCode, PasswordHistory, User
 class SecureUserChangeForm(UserChangeForm):
     # disabled=True: Django ignores any submitted value and keeps the initial one,
     # so even a hand-crafted POST cannot change the email.
-    email = forms.EmailField(required=False, disabled=True, help_text="Set by the invitation. Cannot be changed.")
+    email = forms.EmailField(required=False, disabled=True, help_text="Set at sign-up. Cannot be changed.")
 
     class Meta(UserChangeForm.Meta):
         model = User

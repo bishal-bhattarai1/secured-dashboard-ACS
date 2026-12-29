@@ -1,0 +1,155 @@
+Photos for the picture check (captcha/generator.py). All are CC0 or public domain (PDM), found through
+openverse.org, then cropped and resized. Credit is not required; the sources are listed for reference.
+
+airplanes/01.jpg  CC0  "Airplane Flying" by Salvatore Ventura
+    https://stocksnap.io/photo/airplane-flying-5TOQESCBWY
+airplanes/02.jpg  CC0  "Airplane flying sky" by unknown
+    https://www.rawpixel.com/image/6041925/photo-image-public-domain-sky-free
+airplanes/03.jpg  CC0  "Airplane flying sky" by unknown
+    https://www.rawpixel.com/image/6019842/photo-image-public-domain-sky-free
+airplanes/04.jpg  CC0  "Airplane flying sky" by unknown
+    https://www.rawpixel.com/image/6019830/photo-image-public-domain-sky-free
+airplanes/05.jpg  CC0  "Ryanair boeing 737 airplane flying" by unknown
+    https://www.rawpixel.com/image/6111567/photo-image-public-domain-blue-technology
+airplanes/06.jpg  CC0  "Airplane flying sky" by unknown
+    https://www.rawpixel.com/image/6040761/photo-image-public-domain-blue-sky
+airplanes/07.jpg  CC0  "Airplane flying sky" by unknown
+    https://www.rawpixel.com/image/6043484/photo-image-public-domain-sky-free
+airplanes/08.jpg  CC0  "Free jet airplane flying image" by unknown
+    https://www.rawpixel.com/image/5917308/image-background-clouds-light
+airplanes/09.jpg  CC0  "Underside airplane flying overhead" by unknown
+    https://www.rawpixel.com/image/3299144/free-photo-image-jet-engine-green-city-air
+airplanes/10.jpg  CC0  "Free airplane flying sunset image" by unknown
+    https://www.rawpixel.com/image/5919507/photo-image-background-clouds-light
+airplanes/11.jpg  CC0  "Airplane flying sky" by unknown
+    https://www.rawpixel.com/image/6033432/photo-image-public-domain-sky-free
+airplanes/12.jpg  CC0  "Airplane flying sky" by unknown
+    https://www.rawpixel.com/image/6043272/photo-image-public-domain-sky-free
+bicycles/01.jpg  CC0  "Bicycle parking, Amsterdam" by Mustang Joe
+    https://www.flickr.com/photos/63234672@N04/53750970381
+bicycles/03.jpg  CC0  "Bicycle parking" by unknown
+    https://www.rawpixel.com/image/6042361/bicycle-parking-free-public-domain-cc0-photo
+bicycles/04.jpg  CC0  "Bicycle parking row building" by unknown
+    https://www.rawpixel.com/image/5803527/photo-image-background-public-domain-travel
+bicycles/05.jpg  CC0  "Free bicycle parked street image" by unknown
+    https://www.rawpixel.com/image/5926913/photo-image-background-light-public-domain
+bicycles/06.jpg  CC0  "vintage red bicycle parked front" by unknown
+    https://www.rawpixel.com/image/3337350/free-photo-image-bicycle-bike-cc0
+bicycles/07.jpg  PDM  "bicycle" by marcostetter
+    https://www.flickr.com/photos/149556095@N03/48019235328
+bicycles/08.jpg  PDM  "Naval Hospital Canacao, Philippine Islands, 1941. Miss Bernatitus. [Nurse Ann Be" by NavyMedicine
+    https://www.flickr.com/photos/61270229@N05/51731745061
+boats/01.jpg  PDM  "sailboat" by agnesvh11
+    https://www.flickr.com/photos/162315395@N03/51413914672
+boats/02.jpg  CC0  "Sailboats Boating" by Layton Diament
+    https://stocksnap.io/photo/sailboats-boating-65Q82Z7USQ
+boats/03.jpg  CC0  "Sailboats Boating" by Agnieszka Bladzik
+    https://stocksnap.io/photo/sailboats-boating-NFAJYX8MFM
+boats/04.jpg  CC0  "Summer Wine Sailboat" by JOHN K THORNE
+    https://www.flickr.com/photos/89918055@N05/54489277734
+boats/05.jpg  CC0  "Sailboats Ocean" by Leeroy
+    https://stocksnap.io/photo/sailboats-ocean-P94WAUPGNQ
+boats/06.jpg  CC0  "Sailboat Sailing" by Ian Prince
+    https://stocksnap.io/photo/sailboat-sailing-AVJVK51M0R
+boats/07.jpg  CC0  "Sailboat Sunset" by Bernard Spragg
+    https://stocksnap.io/photo/sailboat-sunset-ZAGNYO4CNJ
+boats/08.jpg  CC0  "Sailboat Water" by Skitter Photo
+    https://stocksnap.io/photo/sailboat-water-11C896FDF4
+bridges/01.jpg  CC0  "Hexham Bridge, River Tyne, Northumberland" by barry.marsh1944
+    https://www.flickr.com/photos/126409951@N04/51691183263
+bridges/02.jpg  CC0  "TESTON BRIDGE RIVER MEDWAY" by JOHN K THORNE
+    https://www.flickr.com/photos/89918055@N05/51420338198
+bridges/03.jpg  CC0  "Very high tide at Aylesford Medieval Bridge. River Medway." by JOHN K THORNE
+    https://www.flickr.com/photos/89918055@N05/51558874024
+bridges/04.jpg  CC0  "Box Beam Bridge River Medway." by JOHN K THORNE
+    https://www.flickr.com/photos/89918055@N05/51947177000
+bridges/05.jpg  CC0  "Rochester Bridge River Medway" by JOHN K THORNE
+    https://www.flickr.com/photos/89918055@N05/52551592971
+bridges/06.jpg  CC0  "Blue Bridge River Medway" by JOHN K THORNE
+    https://www.flickr.com/photos/89918055@N05/52052446648
+bridges/07.jpg  CC0  "Teston Medieval Bridge River Medway" by JOHN K THORNE
+    https://www.flickr.com/photos/89918055@N05/52774596158
+bridges/08.jpg  CC0  "Farleigh Bridge River Medway" by JOHN K THORNE
+    https://www.flickr.com/photos/89918055@N05/52769916214
+bridges/09.jpg  CC0  "Maidstone Town Bridge River Medway" by JOHN K THORNE
+    https://www.flickr.com/photos/89918055@N05/54069188331
+bridges/10.jpg  CC0  "Sidford Bridge River Sid Devon C12 Bridge" by JOHN K THORNE
+    https://www.flickr.com/photos/89918055@N05/52358444045
+cats/01.jpg  CC0  "Buzzer the cat, portrait photograph" by libraryofcongress
+    https://www.rawpixel.com/image/6291790/buzzer-the-cat-portrait-photograph
+cats/02.jpg  CC0  "Cat portrait, domestic carnivore animal" by unknown
+    https://www.rawpixel.com/image/11189196/cat-portrait-domestic-carnivore-animal
+cats/03.jpg  CC0  "Cat portrait" by unknown
+    https://www.rawpixel.com/image/3296740/free-photo-image-cat-abyssinian-animal
+cats/04.jpg  CC0  "European shorthair cat, Portrait (2);" by unknown
+    https://www.rawpixel.com/image/3340966/free-photo-image-cat-abyssinian-animal
+cats/05.jpg  CC0  "Should I Stay or Should I go?!!! - Cat Arthur - DSCN6822" by iezalel7williams
+    https://www.flickr.com/photos/181765699@N08/51566875862
+cats/06.jpg  CC0  "Few more minutes next to you..." by iezalel7williams
+    https://www.flickr.com/photos/181765699@N08/53046987454
+cats/07.jpg  CC0  "No Pictures No Pictures" by Ian Livesey
+    https://www.flickr.com/photos/29488979@N06/51712853827
+cats/08.jpg  PDM  "old warrior dreams" by sandro349
+    https://www.flickr.com/photos/186236561@N02/53544232771
+dogs/01.jpg  CC0  "Free dog portrait monochrome photo" by unknown
+    https://www.rawpixel.com/image/5920781/photo-image-public-domain-dog-free
+dogs/02.jpg  CC0  "Black dog portrait" by unknown
+    https://www.rawpixel.com/image/3283283/free-photo-image-dog-retriever-labrador-animal
+dogs/03.jpg  CC0  "Brown dog portrait close face" by unknown
+    https://www.rawpixel.com/image/6038827/photo-image-face-public-domain-eyes
+dogs/04.jpg  CC0  "Black dog portrait, domestic animal" by unknown
+    https://www.rawpixel.com/image/11189429/black-dog-portrait-domestic-animal
+dogs/05.jpg  CC0  "Brown dog portrait close face" by unknown
+    https://www.rawpixel.com/image/6038832/photo-image-face-public-domain-eyes
+dogs/06.jpg  CC0  "Thin sitting dog portrait tree" by unknown
+    https://www.rawpixel.com/image/3287762/free-photo-image-animal-animals-images-pictures-boxer
+dogs/07.jpg  CC0  "Schnoodle Sitting Outside" by Reid Campbell
+    https://www.flickr.com/photos/195591092@N07/52065384037
+dogs/08.jpg  CC0  "Boxerdog Portrait" by Nancy Guth
+    https://stocksnap.io/photo/boxerdog-portrait-KBZCTLSNWU
+dogs/09.jpg  CC0  "Dog Face" by Joe deSousa
+    https://stocksnap.io/photo/dog-face-WOSSKLZCNA
+flowers/01.jpg  CC0  "Flower Closeup" by The World is a Stage
+    https://stocksnap.io/photo/flower-closeup-G5LOHCTGWQ
+flowers/02.jpg  CC0  "Flower Closeup" by The World is a Stage
+    https://stocksnap.io/photo/flower-closeup-VRYB2W3GKR
+flowers/03.jpg  CC0  "Flower Closeup" by Vintage RS
+    https://stocksnap.io/photo/flower-closeup-NDIQUUMLTZ
+flowers/04.jpg  CC0  "Artifical decorative flower closeup" by belltakespictures
+    https://www.flickr.com/photos/202834638@N07/55097849102
+flowers/05.jpg  CC0  "Pink Flowers closeup selective focus" by nate.mcallister1019
+    https://www.flickr.com/photos/204382656@N06/55154487360
+flowers/06.jpg  CC0  "White daisy flowers closeup shot" by unknown
+    https://www.rawpixel.com/image/3283484/free-photo-image-botanical-daisies-nature
+flowers/07.jpg  CC0  "Pink flower closeup" by unknown
+    https://www.rawpixel.com/image/5938490/pink-flower-closeup
+flowers/08.jpg  CC0  "Jade plant flowers closeup. Crassula" by unknown
+    https://www.rawpixel.com/image/6073812/jade-plant-flowers-closeup-crassula-ovata
+flowers/09.jpg  CC0  "Jade plant flowers closeup. Crassula" by unknown
+    https://www.rawpixel.com/image/6073820/jade-plant-flowers-closeup-crassula-ovata
+flowers/10.jpg  CC0  "White Flowers Closeup" by unknown
+    https://www.rawpixel.com/image/5967684/white-flowers-closeup
+flowers/11.jpg  CC0  "Orange flower closeup" by unknown
+    https://www.rawpixel.com/image/6040662/photo-image-background-flower-public-domain
+flowers/12.jpg  CC0  "Orange tulip flower closeup" by unknown
+    https://www.rawpixel.com/image/6037598/photo-image-background-flower-public-domain
+trains/01.jpg  CC0  "021 Old Betsy Mine Train Locomotive" by The Fun Chronicles
+    https://www.flickr.com/photos/196406308@N04/52344522536
+trains/02.jpg  CC0  "ITM3580102 PB15 CLASS LOCOMOTIVE No 582 EAP LOCO DECORATED FOR ROYAL VISIT-PB15 " by Queensland State Archives
+    https://www.flickr.com/photos/60455048@N02/51293294216
+trains/03.jpg  CC0  "ITM3580382 A10 CLASS B LOCOMOTIVE No 3 and C18 CLASS LOCOMOTIVE No 692 SIDE BY S" by Queensland State Archives
+    https://www.flickr.com/photos/60455048@N02/51294295165
+trains/04.jpg  CC0  "ITM3580114 C19 CLASS LOCO No 698 IPSWICH NEW SYDNEY MAIL TRAIN LITTLE LIVERPOOL " by Queensland State Archives
+    https://www.flickr.com/photos/60455048@N02/51293470453
+trains/05.jpg  CC0  "ITM3579678 LOCO C16 CLASS LOCOMOTIVE No 395 IPSWICH NUTTS PROTOTYPE Dept No.QSA0" by Queensland State Archives
+    https://www.flickr.com/photos/60455048@N02/51294291465
+trains/06.jpg  CC0  "ITM3579666 LOCO B13 F CLASS LOCOMOTIVE No 129 DUBS and CO-29 B13 B13 Dept No.QSA" by Queensland State Archives
+    https://www.flickr.com/photos/60455048@N02/51293288941
+trains/07.jpg  CC0  "ITM3580094 8D11 CLASS LOCOMOTIVE No 41 GOVERNOR CAIRNS MADE BY VULCAN FOR FAIRLI" by Queensland State Archives
+    https://www.flickr.com/photos/60455048@N02/51294297645
+trains/08.jpg  CC0  "ITM3579655 LOCO A12 AMERICAN PASSENGER LOCOMOTIVE No 96 BALDWIN-C 16 A 12 with v" by Queensland State Archives
+    https://www.flickr.com/photos/60455048@N02/51293289271
+trains/09.jpg  CC0  "ITM3580087 PB15 CLASS LOCOMOTIVE No 143 WALKERS [1924 VERSION] and PASSENGER CAR" by Queensland State Archives
+    https://www.flickr.com/photos/60455048@N02/51292548162
+trains/10.jpg  CC0  "ITM3580113 A10 CLASS B LOCOMOTIVE No 3 NEILSON [SECOND BATCH] CARRIAGE and BRAKE" by Queensland State Archives
+    https://www.flickr.com/photos/60455048@N02/51294296645

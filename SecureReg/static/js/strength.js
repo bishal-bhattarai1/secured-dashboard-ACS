@@ -73,17 +73,16 @@
 
   // ---------- 3. Live strength meter ----------
   // Score 0-100 = effective bits of entropy (accounts/password_strength.py).
+  var meter = document.getElementById("strength");
   var fill = document.getElementById("strength-fill");
   var label = document.getElementById("strength-label");
   var bitsEl = document.getElementById("strength-bits");
   var times = document.getElementById("strength-times");
   var warningsEl = document.getElementById("strength-warnings");
   var suggestionsEl = document.getElementById("strength-suggestions");
-  var checklist = document.getElementById("strength-checklist");
   var BANDS = [[28, "Very weak"], [36, "Weak"], [60, "Fair"], [80, "Strong"], [Infinity, "Very strong"]];
-  var REQUIRED = { length: true, not_common: true, no_username: true, strong_enough: true };
+  var REQUIRED = ["length", "not_common", "no_username", "strong_enough"];
   var TOP = ["password", "123456", "qwerty", "letmein", "welcome", "admin", "iloveyou", "monkey", "dragon", "football", "abc123", "111111"];
-  var MIN_LENGTH = 12;
 
   function level(score) {
     for (var i = 0; i < BANDS.length; i++) if (score < BANDS[i][0]) return i;
@@ -110,23 +109,6 @@
     return Math.max(0, Math.min(100, Math.round(bits)));
   }
 
-  function localChecklist(p) {
-    return {
-      length: p.length >= MIN_LENGTH, lower: /[a-z]/.test(p), upper: /[A-Z]/.test(p),
-      digit: /[0-9]/.test(p), symbol: /[^A-Za-z0-9]/.test(p)
-    };
-  }
-
-  function setRules(rules, hasValue) {
-    if (!checklist) return;
-    Object.keys(rules).forEach(function (rule) {
-      var li = checklist.querySelector('[data-rule="' + rule + '"]');
-      if (!li) return;
-      li.classList.toggle("ok", !!rules[rule]);
-      li.classList.toggle("bad", hasValue && !rules[rule] && !!REQUIRED[rule]);
-    });
-  }
-
   function fillList(el, items) {
     if (!el) return;
     el.textContent = "";
@@ -150,24 +132,24 @@
     label.textContent = has ? BANDS[lvl][1] : "Enter a password";
     if (bitsEl) bitsEl.textContent = has ? score + "/100 · " + (server ? server.entropy_bits : score) + " bits" + (server ? "" : " (estimating…)") : "";
     if (!server) {
-      setRules(localChecklist(pw1.value), has);
       if (!has) {
-        setRules({ not_common: false, no_username: false, strong_enough: false }, false);
+        meter.classList.remove("ok");
         fillList(warningsEl, []); fillList(suggestionsEl, []);
         if (times) times.hidden = true;
       }
       return;
     }
-    MIN_LENGTH = server.min_length || MIN_LENGTH;
-    setRules(server.checklist, has);
+    // Say what is missing only while something is; "ok" also lights the step in rail.js.
+    var passed = has && REQUIRED.every(function (rule) { return server.checklist[rule]; });
+    meter.classList.toggle("ok", passed);
     if (times) {
       times.hidden = !has;
       setText("crack-online", server.crack_times.online);
       setText("crack-offline-slow", server.crack_times.offline_slow);
       setText("crack-offline-fast", server.crack_times.offline_fast);
     }
-    fillList(warningsEl, has ? server.warnings : []);
-    fillList(suggestionsEl, has ? server.suggestions : []);
+    fillList(warningsEl, has && !passed ? server.warnings : []);
+    fillList(suggestionsEl, has && !passed ? server.suggestions : []);
   }
 
   function csrfToken() {

@@ -39,12 +39,13 @@ If you delete .env after users have registered, their passwords, emails and
 encryption key are gone.
 
 Pages
-    /accounts/invite/<token>/  link from an admin's invitation email (no public sign-up)
+    /accounts/register/        public sign-up, normal users only
+    /accounts/invite/<token>/  link from an admin's invitation email
     /accounts/signup/          step 1: choose username + password (email fixed, no CAPTCHA)
     /accounts/signup/verify/   step 2: enter the 6-digit code emailed to you -> account created
     /accounts/login/           sign in: password + CAPTCHA, no email code (plus 2FA if turned on)
     /accounts/dashboard/       account overview and recent activity
-    /accounts/2fa/             set up / remove two-factor authentication
+    /accounts/2fa/             set up / remove two-factor authentication, get new backup codes
     /accounts/password/change/ change password (forgot the current one? an emailed code replaces it)
     /monitoring/dashboard/     admin panel: security monitor (role "admin" only)
     /monitoring/users/         admin: every account, role changes, (de)activate, unlock, reset 2FA, delete
@@ -55,7 +56,7 @@ Pages
     /secure-admin/             Django admin (path set by DJANGO_ADMIN_URL)
 
 Tests
-    python manage.py test      (241 tests across accounts, captcha, monitoring)
+    python manage.py test      (264 tests across accounts, captcha, monitoring)
 
 
 2. PROJECT STRUCTURE
@@ -65,7 +66,7 @@ accounts/
     models.py           custom User (encrypted email, role, lockout, 2FA), PasswordHistory, BackupCode,
                         Invitation
     invites.py          sign-up by admin invitation (session handling, invitation email)
-    forms.py            invitation sign-up / login / 2FA forms (server-side validation)
+    forms.py            sign-up / login / 2FA forms (server-side validation)
     validators.py       custom password validators extending Django's
     password_strength.py  pattern-aware strength estimator (zxcvbn-style)
     hashers.py          Argon2id + secret pepper (extends Argon2PasswordHasher)
@@ -78,7 +79,7 @@ accounts/
     middleware.py       CSP / security headers, session idle timeout
     views.py, urls.py, admin.py, tests/
 captcha/
-    generator.py        Pillow rendering: text, maths, shape grid, slider puzzle
+    generator.py        Pillow rendering: photo grid, text, maths, slider puzzle
     service.py          create / validate challenges (HMAC answers, session-bound,
                         3 attempts, single-use, adaptive difficulty, drag telemetry)
     forms.py            CaptchaField + BotProtectionMixin (honeypot, signed timestamp, CAPTCHA)
@@ -91,7 +92,7 @@ monitoring/
     logging_utils.py    JSON log formatter
     utils.py            safe client-IP detection, log sanitising
 templates/              base.html + per-app templates (no inline JS/CSS)
-static/                 css/style.css, js/strength.js, js/captcha.js,
+static/                 css/style.css, js/theme.js, js/strength.js, js/captcha.js,
                         js/dashboard.js, js/chart.umd.min.js (local copy),
                         fonts/DejaVuSans-Bold.ttf (CAPTCHA font)
 data/common_passwords.txt  SecLists 10k most common passwords
@@ -128,8 +129,15 @@ Custom extensions:
   * Django ORM only, no raw SQL: values are always bound parameters, which
     prevents SQL injection.
 
-  Registration (by admin invitation only, accounts/invites.py)
-  * There is no public sign-up page. An admin enters the person's email on
+  Registration (public, or by admin invitation - accounts/invites.py)
+  * Both ways create NORMAL users only. The forms have no role field, extra
+    POST values (role=admin, is_staff=1) are ignored, and the account is
+    always saved with role "user". Only an admin can promote someone later.
+  * Public: anyone can open /accounts/register/ and enter a username, email
+    and password, then solve a CAPTCHA. The CAPTCHA is checked before the page
+    says whether a username or email is taken. At most 3 sign-ups per hour may
+    be started for one email address, so nobody's mailbox can be flooded.
+  * Invitation: an admin enters the person's email on
     /monitoring/invitations/; that address gets a single-use link.
   * The link holds a random 256-bit token; only its SHA-256 is stored, the
     email is encrypted, and it expires after INVITE_TTL_HOURS (48). A new
@@ -140,7 +148,7 @@ Custom extensions:
     invitation. A 6-digit code goes to the same address; entering it creates
     the account and uses up the invitation. There is no automatic sign-in:
     the person is sent to the sign-in page (password + CAPTCHA).
-  * No CAPTCHA on the sign-up page: only the holder of the single-use link
+  * No CAPTCHA on the invitation sign-up page: only the holder of the single-use link
     gets there, and the emailed code proves the mailbox. The invisible bot
     checks (hidden honeypot field, 3-second minimum fill time) still run.
   * Username allow-list [A-Za-z0-9_.-], 3-30 characters, case-insensitive unique
@@ -169,7 +177,8 @@ Custom extensions:
         (1e4/s), offline fast hash on a GPU (1e10/s)
   * Live meter: POST /api/password-strength/ (CSRF protected, rate limited
     60/min, password never in a URL or log), called with a 250 ms debounce.
-    Shows bar, label, bits, crack times, 8-item checklist, warnings and
+    Shows bar, label, bits, crack times and - only
+    while the password does not meet a requirement - warnings and
     suggestions.
   * Common passwords blocked twice: Django's built-in list (~20k) and our
     SecLists 10k list, which also catches leetspeak ("P@ssw0rd").
@@ -197,35 +206,48 @@ Custom extensions:
   * Backup codes and CAPTCHA answers stored only as hashes.
 
   Authentication
-  * One generic login error message (no user enumeration) and equal timing
-    for unknown users.
-  * Account lockout after 5 failures: 1 min, 2, 4 ... capped at 1 hour. Lives in
+  * One login error for unknown users and wrong passwords (no user
+    enumeration) and equal timing. A locked account shows "locked for N
+    minutes"; unknown usernames get the same message after the same number of
+    tries, so it does not reveal who has an account.
+  * Account lockout after 3 wrong passwords in a row: 1 min, 2, 4 ... capped at 1 hour. Lives in
     the auth backend, so it also protects the admin.
-  * CAPTCHA on EVERY login (not on sign-up, see Registration).
+  * CAPTCHA on EVERY login and public sign-up (not on invitation sign-up).
   * TOTP 2FA (RFC 6238): QR setup, verified before it is turned on, replay
     protection, 5 tries per login, 8 single-use backup codes. Turning it off
     needs the password and a current code.
+  * Backup codes are shown once (Download / Copy buttons). Lost them? The
+    Two-factor page makes a new set, again for password + current code; the
+    old codes stop working.
   * Open-redirect protection on ?next=. Logout is POST-only.
   * Sessions: HttpOnly, SameSite=Strict, Secure (with HTTPS), 15-minute idle
     timeout, 8-hour absolute lifetime.
 
   Anti-automation
-  * CAPTCHA, four types the user switches between with tabs (plus "New"),
-    all drawn server-side with Pillow and sent as base64 JSON from
-    GET /captcha/new/?type=text|math|grid|slider:
+  * CAPTCHA in a pop-up over the blurred page, opened by "Sign in". Every
+    check is a random type; a new one is never the same type as the last.
+    The visitor cannot choose one. All built server-side with Pillow and sent
+    as base64 JSON from GET /captcha/new/:
       - text: 5 characters (no 0/O/1/l/I), random size/rotation, overlapping,
         noise lines and dots, sine-wave warp
       - math: "7 + 4 x 2 = ?" as a distorted image (precedence applies)
-      - grid: 3x3 generated shapes, "Select all TRIANGLES"
+      - grid: 3x3 real photos, "Select all images with bridges". Each photo gets
+        a random crop, tilt, mirroring, light and grain. To add a subject, put
+        5 or more photos in captcha/photos/<subject>/ (sources: CREDITS.txt).
+        LIMIT: modern image-recognition AI can solve photo checks, so the
+        rate limits and account lockout matter as much
       - slider: drag the piece into the gap (+/- 6 px); drag telemetry
         (duration, move events, vertical wobble) rejects bot-like drags;
         arrow keys work too
+  * A wrong answer keeps the same check on screen; a new one comes after 3
+    wrong answers, after 2 minutes, or with the
+    arrow button, which appears after 2 wrong answers.
   * Challenge record: 128-bit random id, HMAC of the answer (never
     plaintext), 2-minute expiry, max 3 attempts, single-use; the id must be
     in the visitor's session.
   * Adaptive difficulty after 2 failures (7 characters, more noise, decoy
     hole on the slider).
-  * Accessible: alt text, ARIA tabs / toggle buttons / slider, full keyboard
+  * Accessible: alt text, ARIA toggle buttons / slider, full keyboard
     support; Text and Maths work without JavaScript.
   * Honeypot field (bots get blocked) and signed minimum fill time (3 seconds).
   * Rate limits per IP: login 10/min, register 5/min, 2FA 5/min, others too
@@ -241,10 +263,16 @@ Custom extensions:
   * X-Forwarded-For is trusted only with TRUSTED_PROXY_COUNT (stops IP spoofing).
   * Admin-role dashboard: 24-hour stats, Chart.js charts (served locally, no CDN),
     top failing IPs, blocked IPs with unblock, recent events. Non-admin
-    access attempts are logged.
-  * Users see their own recent account activity on their dashboard.
+    access attempts are logged. Each figure there and on
+    the Honeypot page links to the events behind it.
+  * Users see their own recent account activity on their dashboard, with a
+    warning if wrong passwords were entered in the last 24 hours. Admins see
+    the same count, and when a lock ends, on the Users page (locked accounts
+    first) and under "Locked accounts" on the Security monitor, with Unlock.
 
   User interface ("Checkpoint" design)
+  * Light and dark mode: moon / sun button on every page (static/js/theme.js).
+    Follows the computer's setting until the person chooses.
   * Sign-up / sign-in pages: split screen with a checkpoint rail that lights
     up live as each defence is passed (static/js/rail.js).
   * Admin panel: sidebar layout; Security monitor and Honeypot pages are
@@ -254,7 +282,7 @@ Custom extensions:
     15-minute idle sign-out still works on an unattended admin screen.
     The feed is built with textContent only (attacker-chosen usernames
     cannot inject HTML).
-  * Fonts: IBM Plex (SIL Open Font License, static/fonts/plex/OFL.txt),
+  * Fonts: Inter and IBM Plex Mono (SIL Open Font License, OFL.txt in static/fonts/),
     self-hosted because the CSP allows fonts only from 'self'.
   * Still no inline scripts or styles anywhere (strict CSP).
 

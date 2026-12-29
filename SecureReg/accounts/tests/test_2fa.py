@@ -114,6 +114,20 @@ class TwoFactorFlowTests(TestCase):
         self.assertRedirects(resp, reverse("accounts:login"))
         self.assertNotIn("pending_2fa", self.client.session)
 
+    def test_backup_code_page_at_sign_in(self):
+        _, codes = self.enable_2fa()
+        self.password_step()
+        url = reverse("accounts:verify_2fa")
+        page = self.client.get(url)
+        self.assertContains(page, 'inputmode="numeric"')
+        self.assertContains(page, f'href="{url}?backup=1"')
+        page = self.client.get(url + "?backup=1")
+        self.assertNotContains(page, 'inputmode="numeric"')       # backup codes have letters: full keyboard on phones
+        self.assertRedirects(self.client.post(url + "?backup=1", {"code": codes[0].upper()}), reverse("accounts:dashboard"))
+        page = self.client.get(reverse("accounts:setup_2fa"))
+        self.assertContains(page, "7 of 8 left")
+        self.assertEqual(page.context["backup_code_pips"], [True] * 7 + [False])
+
     def test_backup_code_single_use(self):
         _, codes = self.enable_2fa()
         self.password_step()
@@ -123,6 +137,30 @@ class TwoFactorFlowTests(TestCase):
         self.password_step()
         resp = self.client.post(reverse("accounts:verify_2fa"), {"code": codes[0]})
         self.assertEqual(resp.status_code, 200)   # rejected second time
+
+    def test_new_backup_codes_replace_old_ones(self):
+        secret, old = self.enable_2fa()
+        self.client.force_login(self.user, backend="accounts.backends.LockoutModelBackend")
+        self.assertContains(self.client.get(reverse("accounts:setup_2fa")), "Show me new backup codes")
+        url, code = reverse("accounts:new_backup_codes"), totp.totp(secret, now=time.time() + 30)
+        for bad in ({"password": "wrong", "code": code}, {"password": STRONG_PASSWORD, "code": "000000"},
+                    {"password": STRONG_PASSWORD, "code": old[0]}):
+            self.assertRedirects(self.client.post(url, bad), reverse("accounts:setup_2fa"))
+        self.assertEqual(self.client.get(url).status_code, 405)
+        resp = self.client.post(url, {"password": STRONG_PASSWORD, "code": code})
+        new = resp.context["codes"]
+        self.assertContains(resp, new[0])
+        self.assertContains(resp, "js/backup_codes.js")
+        self.assertEqual(self.user.backup_codes.count(), 8)
+        self.assertFalse(BackupCode.consume(self.user, old[0]))
+        self.assertTrue(BackupCode.consume(self.user, new[0]))
+        # The same app code cannot be used a second time.
+        self.assertRedirects(self.client.post(url, {"password": STRONG_PASSWORD, "code": code}), reverse("accounts:setup_2fa"))
+
+    def test_new_backup_codes_need_2fa_on(self):
+        self.client.force_login(self.user, backend="accounts.backends.LockoutModelBackend")
+        self.client.post(reverse("accounts:new_backup_codes"), {"password": STRONG_PASSWORD, "code": "123456"})
+        self.assertFalse(BackupCode.objects.exists())
 
     def test_verify_page_without_password_step_redirects(self):
         self.assertRedirects(self.client.get(reverse("accounts:verify_2fa")), reverse("accounts:login"))

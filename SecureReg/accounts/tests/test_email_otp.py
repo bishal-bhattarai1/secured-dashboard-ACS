@@ -16,6 +16,7 @@ from .helpers import STRONG_PASSWORD, bot_fields, emailed_code, open_invite
 User = get_user_model()
 SIGNUP = reverse("accounts:signup")
 LOGIN = reverse("accounts:login")
+REGISTER = reverse("accounts:register")
 VERIFY = reverse("accounts:verify_email")
 RESEND = reverse("accounts:resend_email_code")
 
@@ -111,11 +112,11 @@ class EmailOTPTests(TestCase):
         code = emailed_code()
         self.client.logout()                                  # new session, e.g. another browser
         resp = self.client.post(VERIFY, {"code": code})
-        self.assertRedirects(resp, LOGIN)
+        self.assertRedirects(resp, REGISTER)
         self.assertFalse(User.objects.exists())
 
     def test_verify_without_signup_redirects(self):
-        self.assertRedirects(self.client.get(VERIFY), LOGIN)
+        self.assertRedirects(self.client.get(VERIFY), REGISTER)
 
     def test_resend_cooldown_then_new_code_replaces_old(self):
         self.start()

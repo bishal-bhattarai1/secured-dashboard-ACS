@@ -23,6 +23,7 @@
       <dt>Password changed</dt><dd>{{ target.password_changed_at|timesince }} ago</dd>
       <dt>Old passwords kept</dt><dd>{{ history_count }} (as hashes, to block reuse)</dd>
       <dt>Two-factor</dt><dd>{% if target.totp_enabled %}On, {{ backup_codes_left }} backup code{{ backup_codes_left|pluralize }} left{% else %}Off{% endif %}</dd>
+      <dt>Wrong passwords</dt><dd>{{ wrong_24h }} in the last 24 hours</dd>
       <dt>Failed sign-ins</dt><dd>{{ target.failed_login_count }} in a row, {{ target.lockout_count }} lockout{{ target.lockout_count|pluralize }} so far</dd>
       <dt>Locked until</dt><dd>{% if target.locked_until and target.locked_until > now %}{{ target.locked_until|date:"j M, H:i:s" }}{% else %}Not locked{% endif %}</dd>
     </dl>

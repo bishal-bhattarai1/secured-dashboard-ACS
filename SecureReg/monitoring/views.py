@@ -11,7 +11,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.paginator import Paginator
-from django.db.models import Count, Q
+from django.db.models import Case, Count, Q, Value, When
 from django.db.models.functions import TruncHour
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -34,6 +34,15 @@ from .utils import get_client_ip
 User = get_user_model()
 
 
+def _add_wrong_passwords(users):
+    """The users as a list, each with .wrong_24h (wrong passwords in the last 24 hours)."""
+    users = list(users)
+    wrong = SecurityEvent.objects.wrong_passwords_24h([u.username for u in users])
+    for u in users:
+        u.wrong_24h = wrong.get(u.username.lower(), 0)
+    return users
+
+
 def _last_event_id():
     """Newest event on the page, so the live feed asks only for later ones."""
     return SecurityEvent.objects.order_by("-id").values_list("id", flat=True).first() or 0
@@ -49,6 +58,7 @@ def dashboard(request):
         "recent_events": SecurityEvent.objects.all()[:25],
         "last_id": _last_event_id(),
         "blocked": BlockedIP.objects.filter(blocked_until__gt=now),
+        "locked_users": _add_wrong_passwords(User.objects.filter(locked_until__gt=now).order_by("-locked_until")[:20]),
         "top_ips": (last24.filter(event_type="login_failed").exclude(ip_address=None)
                     .values("ip_address").annotate(n=Count("id")).order_by("-n")[:5]),
     }
@@ -201,7 +211,9 @@ def users_list(request):
     q = request.GET.get("q", "").strip()[:254]
     role = request.GET.get("role", "")
     status = request.GET.get("status", "")
-    users = User.objects.all().order_by("-date_joined")
+    now = timezone.now()
+    locked_first = Case(When(locked_until__gt=now, then=Value(0)), default=Value(1))
+    users = User.objects.order_by(locked_first, "-date_joined", "-pk")
     if q:
         cond = Q(username__icontains=q)
         if "@" in q:   # emails are encrypted: exact match through the blind index
@@ -209,7 +221,6 @@ def users_list(request):
         users = users.filter(cond)
     if role in ("user", "admin"):
         users = users.filter(role=role)
-    now = timezone.now()
     by_status = {
         "active": Q(is_active=True), "inactive": Q(is_active=False), "locked": Q(locked_until__gt=now),
         "2fa": Q(totp_enabled=True), "no2fa": Q(totp_enabled=False),
@@ -217,6 +228,7 @@ def users_list(request):
     if status in by_status:
         users = users.filter(by_status[status])
     page, qs = _page(request, users, 25)
+    page.object_list = _add_wrong_passwords(page.object_list)
     totals = User.objects.aggregate(
         total=Count("id"), admins=Count("id", filter=Q(role="admin") | Q(is_superuser=True)),
         inactive=Count("id", filter=Q(is_active=False)), locked=Count("id", filter=Q(locked_until__gt=now)),
@@ -245,6 +257,7 @@ def user_detail(request, pk):
         "target": target,
         "events": events,
         "is_self": target.pk == request.user.pk,
+        "wrong_24h": SecurityEvent.objects.wrong_passwords_24h([target.username]).get(target.username.lower(), 0),
         "backup_codes_left": target.backup_codes.filter(used_at__isnull=True).count(),
         "history_count": target.password_history.count(),
         "permissions": sorted(ROLE_PERMISSIONS.get("admin" if target.is_superuser else target.role, ())),
@@ -387,11 +400,16 @@ def events_list(request):
     events = SecurityEvent.objects.defer("user_agent")      # not shown on this page
     etype = request.GET.get("type", "")[:50]
     severity = request.GET.get("severity", "")
+    last24 = request.GET.get("period") == "24h"             # the Security monitor's figures link here with this
     q = request.GET.get("q", "").strip()[:150]
-    if etype:
+    if etype == "honeypot":                                   # every kind of honeypot hit
+        events = events.filter(event_type__in=HONEYPOT_EVENTS)
+    elif etype:
         events = events.filter(event_type=etype)
     if severity in ("info", "warning", "critical"):
         events = events.filter(severity=severity)
+    if last24:
+        events = events.filter(timestamp__gte=timezone.now() - timedelta(hours=24))
     if q:
         cond = Q(username__icontains=q)
         if q[:1].isdigit() or ":" in q:   # looks like an IP address
@@ -399,7 +417,8 @@ def events_list(request):
         events = events.filter(cond)
     page, qs = _page(request, events, 50)
     return render(request, "monitoring/events.html", {
-        "page": page, "qs": qs, "types": _event_types(), "etype": etype, "severity": severity, "q": q})
+        "page": page, "qs": qs, "types": _event_types(), "etype": etype, "severity": severity, "last24": last24,
+        "q": q})
 
 
 def _event_types():

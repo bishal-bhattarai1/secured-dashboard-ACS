@@ -43,40 +43,92 @@ class LoginTests(TestCase):
         self.assertNotEqual(before, self.client.session.session_key)   # session fixation defence
 
     def test_account_locks_after_threshold_and_rejects_correct_password(self):
-        for _ in range(5):
+        for locked in (False, False, True):                                   # the 3rd wrong password locks
             self.login(password="wrong-password-123")
-        self.user.refresh_from_db()
-        self.assertTrue(self.user.is_locked())
+            self.user.refresh_from_db()
+            self.assertEqual(self.user.is_locked(), locked)
         resp = self.login()   # correct password while locked
-        self.assertContains(resp, LoginForm.GENERIC_ERROR)
+        self.assertContains(resp, "This account is locked for 1 minute because")
         self.assertTrue(SecurityEvent.objects.filter(event_type="account_locked").exists())
 
+    def test_lock_message_same_for_real_and_unknown_username(self):
+        seen = {"alice": [], "nobody": []}
+        start = timezone.now()
+        for username, messages in seen.items():
+            for later in (timedelta(0), timedelta(seconds=90)):                 # again when the first lock is over
+                with mock.patch("django.utils.timezone.now", return_value=start + later), \
+                        mock.patch("accounts.ratelimit.is_rate_limited", return_value=False):
+                    for _ in range(4):
+                        resp = self.login(username=username, password="wrong-password-123")
+                        messages.append(resp.context["form"].non_field_errors()[0])
+        self.assertEqual(seen["alice"], seen["nobody"])
+        self.assertEqual(seen["alice"][:2], [LoginForm.GENERIC_ERROR] * 2)
+        self.assertIn("locked for 1 minute ", seen["alice"][2])                 # said at once, on the 3rd try
+        self.assertIn("locked for 2 minutes ", seen["alice"][6])
+
+    def test_wrong_passwords_shown_to_admin_and_user(self):
+        for _ in range(3):
+            self.login(password="wrong-password-123")
+        SecurityEvent.objects.create(event_type="login_failed", username="alice", details={"reason": "bad_password"},
+                                     timestamp=timezone.now() - timedelta(hours=25))       # too old to count
+        admin = User.objects.create_user("boss", "boss@example.com", STRONG_PASSWORD, role="admin")
+        backend = "accounts.backends.LockoutModelBackend"
+        self.client.force_login(admin, backend=backend)
+        resp = self.client.get(reverse("monitoring:users"))
+        self.assertEqual({u.username: u.wrong_24h for u in resp.context["page"]}, {"alice": 3, "boss": 0})
+        self.assertContains(resp, "locked</span><br>")
+        self.assertEqual(resp.context["page"][0].username, "alice")            # locked first, though "boss" is newer
+        resp = self.client.get(reverse("monitoring:dashboard"))
+        self.assertEqual([(u.username, u.wrong_24h) for u in resp.context["locked_users"]], [("alice", 3)])
+        self.assertContains(resp, 'value="unlock"')
+        self.client.post(reverse("monitoring:user_action", args=[self.user.pk]), {"action": "unlock"})
+        self.assertContains(self.client.get(reverse("monitoring:dashboard")), "No accounts are locked right now")
+        self.assertContains(self.client.get(reverse("monitoring:user_detail", args=[self.user.pk])), "3 in the last 24 hours")
+        self.assertNotContains(self.client.get(reverse("accounts:dashboard")), "A wrong password was entered")
+        self.client.force_login(self.user, backend=backend)
+        self.assertContains(self.client.get(reverse("accounts:dashboard")), "<strong>3 times</strong>")
+
     def test_lock_expires_and_backoff_grows(self):
-        for _ in range(5):
+        for _ in range(3):
             self.login(password="wrong-password-123")
         self.user.refresh_from_db()
         first = self.user.locked_until - timezone.now()
         self.user.locked_until = timezone.now() - timedelta(seconds=1)
         self.user.save()
         cache.clear()
-        for _ in range(5):
+        for _ in range(3):
             self.login(password="wrong-password-123")
         self.user.refresh_from_db()
         second = self.user.locked_until - timezone.now()
-        self.assertGreater(second, first)   # exponential back-off
+        self.assertAlmostEqual(first.total_seconds(), 60, delta=10)      # 1 minute...
+        self.assertAlmostEqual(second.total_seconds(), 120, delta=10)    # ...then 2, 4, 8
         self.user.locked_until = timezone.now() - timedelta(seconds=1)
         self.user.save()
         cache.clear()
         self.assertRedirects(self.login(), reverse("accounts:dashboard"))
 
     def test_captcha_required_on_every_sign_in(self):
-        self.assertContains(self.client.get(URL), "captcha-image")        # first visit already
         fields = bot_fields(self.client, solve=False)                    # wrong answer
         resp = self.client.post(URL, {"username": "alice", "password": STRONG_PASSWORD, **fields})
         self.assertEqual(resp.status_code, 200)                           # right password is not enough
         resp = self.client.post(URL, {"username": "alice", "password": STRONG_PASSWORD})   # no CAPTCHA at all
         self.assertEqual(resp.status_code, 200)
         self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_background_login_for_the_popup(self):
+        def post(password=STRONG_PASSWORD, **kwargs):
+            data = {"username": "alice", "password": password, **bot_fields(self.client, **kwargs)}
+            return self.client.post(URL, data, headers={"X-Requested-With": "fetch"}).json()
+        self.assertEqual(post(solve=False), {"captcha_error": "That was not right. Please try again.", "captcha_new": False})       # right password, wrong answer
+        self.assertEqual(post("wrong-password-123"), {"error": LoginForm.GENERIC_ERROR, "expired": False})
+        self.assertNotIn("_auth_user_id", self.client.session)
+        self.assertEqual(post(), {"redirect": reverse("accounts:dashboard")})
+        self.assertIn("_auth_user_id", self.client.session)
+
+    def test_background_login_blocks_open_redirect(self):
+        data = {"username": "alice", "password": STRONG_PASSWORD, "next": "https://evil.example.com/", **bot_fields(self.client)}
+        resp = self.client.post(URL, data, headers={"X-Requested-With": "fetch"})
+        self.assertEqual(resp.json(), {"redirect": reverse("accounts:dashboard")})
 
     def test_wrong_captcha_rejected_and_logged(self):
         self.login(**bot_fields(self.client, solve=False))

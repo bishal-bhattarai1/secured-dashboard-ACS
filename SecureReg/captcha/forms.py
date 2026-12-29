@@ -6,7 +6,7 @@ its template includes captcha/widget.html.
 Three layers, cheapest first, before any password hashing:
   1. HONEYPOT - a hidden field. Only bots fill it in.
   2. TIMING   - a signed timestamp. Nobody fills a form in under 3 seconds.
-  3. CAPTCHA  - text / math / grid / slider challenge (service.py).
+  3. CAPTCHA  - photo grid / text / math / slider challenge (service.py).
 """
 import time
 
@@ -26,7 +26,7 @@ class CaptchaInput(forms.Widget):
     """
     Reads the CAPTCHA's POST values (captcha_key, captcha_answer,
     captcha_telemetry, captcha_type) into one dict. The visible markup is
-    captcha/widget.html, because it needs the challenge's images and tabs.
+    captcha/widget.html, because it needs the challenge's images.
     """
     NAMES = ("key", "answer", "telemetry", "type")
 
@@ -72,9 +72,8 @@ class BotProtectionMixin(forms.Form):
     #: Subclasses / views can turn the CAPTCHA off (e.g. login before failures).
     require_captcha = True
 
-    def __init__(self, *args, request=None, captcha_kind=None, **kwargs):
+    def __init__(self, *args, request=None, **kwargs):
         self.request = request
-        self.captcha_kind = service.normalise_kind(captcha_kind)
         self._challenge = None
         super().__init__(*args, **kwargs)
         self.fields["form_ts"].initial = signing.dumps(time.time(), salt=TIMESTAMP_SALT)
@@ -85,10 +84,19 @@ class BotProtectionMixin(forms.Form):
 
     @property
     def captcha_challenge(self):
-        """A fresh challenge (bound to this session), created when the template renders the form."""
-        if self._challenge is None and self.require_captcha:
-            self._challenge = service.create_challenge(self.captcha_kind, session=self.session)
+        """
+        For browsers WITHOUT JavaScript: a text or math challenge in the page,
+        after the first submit. Otherwise captcha.js loads one into the pop-up.
+        """
+        if self._challenge is None and self.require_captcha and self.is_bound:
+            kind = service.random_kind(self.session, service.NO_JS_KINDS)
+            self._challenge = service.create_challenge(kind, session=self.session)
         return self._challenge
+
+    def captcha_error_json(self):
+        """For captcha.js: the message, and whether it must load a new check (tries used up or expired)."""
+        return {"captcha_error": self.errors["captcha"][0],
+                "captcha_new": not service.can_retry(self.session, self.data.get("captcha_key", ""))}
 
     def clean_bot_protection(self):
         """Run before any expensive work (e.g. password hashing). Raises ValidationError."""
@@ -109,13 +117,11 @@ class BotProtectionMixin(forms.Form):
             value = self.fields["captcha"].to_python(self.fields["captcha"].widget.value_from_datadict(
                 data, None, "captcha"))
             if not value["answer"]:
-                self.add_error("captcha", "Please complete the security check.")
-                raise forms.ValidationError("Security check missing.", code="captcha")
+                raise forms.ValidationError({"captcha": "Please complete the security check."})
             ok, reason = service.validate(self.session, value["key"], value["answer"], value["telemetry"])
             if not ok:
                 bot_like = reason in ("perfectly_straight_drag", "drag_too_fast", "too_few_moves",
                                       "missing_telemetry", "bad_telemetry", "keyboard_too_fast")
                 log_event(self.request, "captcha_bot_drag" if bot_like else "captcha_failed",
                           severity="warning" if bot_like else "info", reason=reason)
-                self.add_error("captcha", "Incorrect security check. A new one has been generated.")
-                raise forms.ValidationError("Security check failed.", code="captcha")
+                raise forms.ValidationError({"captcha": "That was not right. Please try again."})

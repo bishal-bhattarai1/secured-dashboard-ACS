@@ -1,17 +1,20 @@
 import base64
 import json
 import re
+import time
 from datetime import timedelta
 from unittest import mock
 
 from django.conf import settings
 from django.contrib.sessions.backends.db import SessionStore
+from django.core import signing
 from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
 from captcha import generator, service
+from captcha.forms import TIMESTAMP_SALT
 from captcha.models import CaptchaChallenge
 
 HUMAN = json.dumps({"input": "pointer", "duration": 900, "moves": 24, "y_var": 1.7})
@@ -45,15 +48,21 @@ class GeneratorTests(TestCase):
             self.assertRegex(question, r"^\d+ [+\-x] \d+ [+\-x] \d+ = \?$")
 
     def test_grid(self):
+        library = generator.photo_library()
+        self.assertGreaterEqual(len(library), 5)
+        for subject, photos in library.items():
+            self.assertGreaterEqual(len(photos), 5, subject)       # 4 matching tiles + the example, no repeats
         for _ in range(30):
             target, layout, positions = generator.grid_challenge()
             self.assertEqual(len(layout), 9)
-            self.assertTrue(2 <= len(positions) <= 4)
+            self.assertTrue(3 <= len(positions) <= 4)
             self.assertEqual([i for i, s in enumerate(layout) if s == target], positions)
         answer, p = generator.generate("grid")
-        self.assertRegex(p["prompt"], r"^Select all (CIRCLE|SQUARE|TRIANGLE|STAR)S$")
+        self.assertIn(p["prompt"], library)
         self.assertRegex(answer, r"^\d(,\d)+$")
-        self.assertTrue(png_ok(p["image"]))
+        self.assertTrue(p["image"].startswith(b"\xff\xd8") and p["example"].startswith(b"\xff\xd8"))   # JPEG
+        layout = [p["prompt"]] * 9
+        self.assertNotEqual(*(generator.render_grid(p["prompt"], layout)[0] for _ in range(2)))          # never the same pixels
 
     def test_slider(self):
         answer, p = generator.generate("slider", hard=True)
@@ -107,6 +116,14 @@ class ServiceTests(TestCase):
         for _ in range(3):
             self.check(c2.key, "WRONG")
         self.assertEqual(self.check(c2.key, "ABC23"), (False, "used"))
+
+    def test_same_challenge_can_be_retried_until_tries_run_out(self):
+        c = self.make()
+        self.assertTrue(service.can_retry(self.session, c.key))
+        self.assertFalse(service.can_retry(SessionStore(), c.key))   # another visitor
+        for left in (True, True, False):
+            self.check(c.key, "WRONG")
+            self.assertEqual(service.can_retry(self.session, c.key), left)
 
     def test_session_must_match(self):
         c = self.make()
@@ -165,12 +182,14 @@ class EndpointTests(TestCase):
 
     def test_all_types_return_base64_json_without_answer(self):
         for kind in ("text", "math", "grid", "slider"):
-            resp = self.client.get(reverse("captcha:new") + "?type=" + kind)
+            with mock.patch("captcha.service.random_kind", return_value=kind):
+                resp = self.client.get(reverse("captcha:new"))
             data = resp.json()
             self.assertEqual(data["type"], kind)
             self.assertEqual(resp["Cache-Control"], "no-store")
-            self.assertTrue(data["image"].startswith("data:image/png;base64,"))
-            self.assertTrue(base64.b64decode(data["image"].split(",", 1)[1]).startswith(b"\x89PNG"))
+            mime, magic = ("jpeg", b"\xff\xd8") if kind == "grid" else ("png", b"\x89PNG")
+            self.assertTrue(data["image"].startswith(f"data:image/{mime};base64,"))
+            self.assertTrue(base64.b64decode(data["image"].split(",", 1)[1]).startswith(magic))
             self.assertNotIn("answer", data)
             if kind == "slider":
                 self.assertTrue(data["piece"].startswith("data:image/png;base64,"))
@@ -179,11 +198,17 @@ class EndpointTests(TestCase):
     def test_answer_never_in_response(self):
         with mock.patch("captcha.service.generator.generate",
                         return_value=("SECRET", {"prompt": "p", "alt": "a", "image": b"x", "piece": None})):
-            resp = self.client.get(reverse("captcha:new") + "?type=math")
+            resp = self.client.get(reverse("captcha:new"))
         self.assertNotIn(b"SECRET", resp.content)
 
-    def test_unknown_type_falls_back(self):
-        self.assertEqual(self.client.get(reverse("captcha:new") + "?type=evil").json()["type"], "text")
+    def test_type_is_random_and_cannot_be_requested(self):
+        kinds = [self.client.get(reverse("captcha:new") + "?type=text").json()["type"] for _ in range(20)]
+        self.assertGreater(len(set(kinds)), 1)
+        self.assertTrue(all(a != b for a, b in zip(kinds, kinds[1:])))   # always a different type
+        with mock.patch("captcha.service.secrets.choice", side_effect=lambda options: options[-1]) as choice:
+            self.client.cookies.clear()                               # a new visitor: all four can come first
+            self.client.get(reverse("captcha:new"))
+        self.assertEqual(choice.call_args_list[0].args[0], list(service.KINDS))
 
     def test_new_challenge_rate_limited(self):
         with mock.patch("captcha.service.generator.generate",
@@ -197,18 +222,25 @@ class WidgetTests(TestCase):
     def setUp(self):
         cache.clear()
 
-    def test_register_page_accessible_markup(self):
+    def test_hidden_on_first_visit(self):
         html = self.client.get(reverse("accounts:login")).content.decode()
-        self.assertIn('role="tablist"', html)
-        self.assertEqual(html.count('role="tab"'), 4)
+        self.assertRegex(html, r'<dialog class="captcha" id="captcha-box" aria')   # closed: no "open"
+        page = re.sub(r"(?s)<dialog.*</dialog>", "", html)
+        self.assertNotRegex(page, r"(?i)(security|human) check\b")   # not announced
+        self.assertFalse(CaptchaChallenge.objects.exists())        # nothing drawn until it is needed
+
+    def test_shown_in_page_without_javascript_with_accessible_markup(self):
+        html = self.client.post(reverse("accounts:login"), {
+            "username": "a", "password": "b", "form_ts": signing.dumps(time.time() - 10, salt=TIMESTAMP_SALT)}).content.decode()
+        self.assertRegex(html, r'id="captcha-box" open')
+        self.assertRegex(html, r'id="login-error" role="alert" hidden')    # the first submit is not an error
+        self.assertRegex(html, r'id="captcha-error" role="alert" hidden')
+        self.assertRegex(html, r'name="captcha_type" id="captcha-type" value="(text|math)"')   # solvable without scripts
+        self.assertIn('id="captcha-refresh" hidden', html)          # captcha.js shows it after wrong answers
+        self.assertNotIn('role="tab"', html)                       # no choice of type
         self.assertIn('role="slider"', html)
         self.assertEqual(len(re.findall(r'class="captcha-tile"[^>]*aria-pressed="false"', html)), 9)
         self.assertRegex(html, r'<img id="captcha-image" src="data:image/png;base64,[^"]+" alt="[^"]+"')
         self.assertIn('name="website"', html)
         self.assertIn('name="form_ts"', html)
         self.assertNotIn("<script>", html)
-
-    def test_selected_type_kept(self):
-        html = self.client.get(reverse("accounts:login") + "?captcha_type=grid").content.decode()
-        self.assertIn('data-type="grid"', html)
-        self.assertRegex(html, r"Select all (CIRCLE|SQUARE|TRIANGLE|STAR)S")

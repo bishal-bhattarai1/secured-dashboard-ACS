@@ -13,7 +13,7 @@
   </aside>
   <div class="auth-main">
     {% include "partials/banners.html" %}
-    <nav class="auth-top" aria-label="Account">{% block auth_top %}{% endblock %}</nav>
+    <nav class="auth-top" aria-label="Account">{% block auth_top %}{% endblock %}{% include "partials/theme_toggle.html" %}</nav>
     <main id="main" class="auth-form">
       {% include "partials/messages.html" %}
       {% block content %}{% endblock %}

@@ -29,6 +29,8 @@ EVENT_LABELS = {
     "2fa_enabled": "Two-factor turned on",
     "2fa_disabled": "Two-factor turned off",
     "2fa_disable_failed": "Two-factor removal refused",
+    "2fa_codes_replaced": "New backup codes created",
+    "2fa_codes_refused": "New backup codes refused",
     "2fa_failed": "Wrong two-factor code",
     "captcha_failed": "Security check failed",
     "captcha_bot_drag": "Bot-like slider drag",

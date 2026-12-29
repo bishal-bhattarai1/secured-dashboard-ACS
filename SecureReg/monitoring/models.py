@@ -1,6 +1,8 @@
 """
 monitoring/models.py - persistent security audit trail and IP block-list.
 """
+from datetime import timedelta
+
 from django.core.cache import cache
 from django.db import models
 from django.db.models.functions import Lower
@@ -13,6 +15,16 @@ class SecurityEventQuerySet(models.QuerySet):
         PostgreSQL that compares UPPER(), which cannot use our index and scans the whole log. This
         compares LOWER() on both sides and uses event_user_lower_time_idx."""
         return self.alias(username_lower=Lower("username")).filter(username_lower=Lower(models.Value(username)))
+
+    def wrong_passwords_24h(self, usernames):
+        """{lowercase username: wrong passwords in the last 24 hours}. Unlike User.failed_login_count,
+        which restarts at 0 when the account locks or the person signs in, this shows them all."""
+        rows = (self.filter(event_type="login_failed", details__reason="bad_password",
+                            timestamp__gte=timezone.now() - timedelta(hours=24))
+                .annotate(username_lower=Lower("username"))
+                .filter(username_lower__in=[u.lower() for u in usernames])
+                .order_by().values_list("username_lower").annotate(n=models.Count("id")))
+        return dict(rows)
 
 
 class SecurityEvent(models.Model):
