@@ -5,7 +5,8 @@ from . import views
 app_name = "accounts"
 
 urlpatterns = [
-    # No public sign-up: accounts are created only from an admin's invitation link.
+    # Two ways to sign up, both for normal users only: the public form, or an admin's invitation link.
+    path("register/", views.register, name="register"),
     path("invite/<str:token>/", views.invite_link, name="invite_link"),
     path("signup/", views.signup, name="signup"),
     path("signup/verify/", views.verify_email, name="verify_email"),
@@ -18,5 +19,6 @@ urlpatterns = [
     path("password/change/", views.change_password, name="change_password"),
     path("password/change/code/", views.send_password_code, name="send_password_code"),
     path("2fa/", views.setup_2fa, name="setup_2fa"),
+    path("2fa/backup-codes/", views.new_backup_codes, name="new_backup_codes"),
     path("2fa/disable/", views.disable_2fa, name="disable_2fa"),
 ]

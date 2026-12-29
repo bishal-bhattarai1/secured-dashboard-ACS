@@ -1,8 +1,14 @@
 /*
  * captcha.js - the CAPTCHA widget (templates/captcha/widget.html):
- *   - tabs to switch type (text / maths / shapes / slider) + "New" refresh,
- *     loading GET /captcha/new/?type=... (base64 images, never the answer)
- *   - shape grid: toggle tiles (buttons with aria-pressed - keyboard friendly)
+ *   - a pop-up (<dialog>) over a blurred page, opened by "Sign in" or by the public
+ *     sign-up form's button. It loads a
+ *     check of a random type from GET /captcha/new/ (base64 images, never the answer);
+ *     the arrow button (a random check of a different type) appears only after
+ *     SHOW_REFRESH_AFTER wrong answers, or if a check could not be loaded
+ *   - "Verify" posts the form in the background, so a wrong answer keeps
+ *     the pop-up, the password and the same check; a new check comes only when
+ *     its tries are used up (CAPTCHA_MAX_ATTEMPTS) or it expires
+ *   - photo grid: toggle tiles (buttons with aria-pressed - keyboard friendly)
  *   - slider: drag the piece with mouse/touch/pen, or arrow keys; records
  *     drag telemetry (duration, move events, vertical wobble) that the
  *     server uses to reject bot-like drags (captcha/service.py)
@@ -19,11 +25,14 @@
   var slider = $("captcha-slider"), track = $("slider-track"), handle = $("slider-handle");
   var answer = $("id_captcha_answer"), answerWrap = $("captcha-answer-wrap");
   var keyInput = $("captcha-key"), typeInput = $("captcha-type"), telInput = $("captcha-telemetry");
-  var prompt = $("captcha-prompt"), hardNote = $("captcha-hard");
-  var tabs = Array.prototype.slice.call(box.querySelectorAll(".captcha-tab"));
+  var prompt = $("captcha-prompt"), lead = $("captcha-lead"), example = $("captcha-example");
+  var help = $("captcha-help"), info = $("captcha-info"), refresh = $("captcha-refresh");
+  var SHOW_REFRESH_AFTER = 2, wrong = 0;        // wrong answers since the pop-up opened
+  var verify = $("captcha-verify"), captchaError = $("captcha-error"), formError = $("login-error") || $("signup-error");
+  var form = box.closest("form"), isLogin = form.dataset.flow === "login";
   var tiles = Array.prototype.slice.call(box.querySelectorAll(".captcha-tile"));
 
-  var state = { type: box.dataset.type, width: 0, pieceY: 0, pieceSize: 0, pos: 0, drag: null, keys: null };
+  var state = { type: "", width: 0, pieceY: 0, pieceSize: 0, pos: 0, drag: null, keys: null };
 
   function num(v) { var n = parseFloat(v); return isNaN(n) ? 0 : n; }
 
@@ -101,9 +110,10 @@
                                       moves: state.keys.count, y_var: 0 });
   });
 
-  // ---------------- shape grid ----------------
+  // ---------------- photo grid ----------------
   tiles.forEach(function (tile) {
     tile.addEventListener("click", function () {
+      showError(captchaError, "");
       var on = tile.getAttribute("aria-pressed") !== "true";
       tile.setAttribute("aria-pressed", String(on));
       answer.value = tiles.filter(function (t) { return t.getAttribute("aria-pressed") === "true"; })
@@ -119,69 +129,198 @@
     state.pieceSize = num(data.piece_size);
     state.pos = 0; state.drag = null; state.keys = null;
 
-    if (data.image) img.src = data.image;
-    if (data.alt !== undefined) img.alt = data.alt;
-    if (data.prompt !== undefined) prompt.textContent = data.prompt;   // textContent: never HTML
-    if (data.key) keyInput.value = data.key;
+    box.dataset.type = data.type;               // the stylesheet lays out each type
+    box.classList.remove("first-load");
+    img.src = data.image;
+    img.alt = data.alt;
+    lead.textContent = data.lead;               // textContent: never HTML
+    prompt.textContent = data.prompt;
+    help.textContent = data.help;
+    example.hidden = !data.example;
+    if (data.example) example.src = data.example;
+    keyInput.value = data.key;
     typeInput.value = data.type;
-    hardNote.hidden = !data.hard;
     answer.value = ""; telInput.value = "";
 
     answerWrap.hidden = data.type === "grid" || data.type === "slider";
     grid.hidden = data.type !== "grid";
     slider.hidden = piece.hidden = data.type !== "slider";
     if (data.type === "slider" && data.piece) piece.src = data.piece;
-    tiles.forEach(function (t) { t.setAttribute("aria-pressed", "false"); });
-    tabs.forEach(function (t) {
-      var on = t.dataset.type === data.type;
-      t.setAttribute("aria-selected", String(on));
-      t.tabIndex = on ? 0 : -1;               // roving tabindex: one tab stop for the tab list
+    tiles.forEach(function (t, i) {             // each button shows its ninth of the picture, so it can shrink when chosen
+      t.setAttribute("aria-pressed", "false");
+      t.style.backgroundImage = data.type === "grid" ? 'url("' + data.image + '")' : "none";
+      t.style.backgroundPosition = (i % 3) * 50 + "% " + Math.floor(i / 3) * 50 + "%";
     });
     if (data.type === "slider") setPos(0);
 
     // Challenges expire after 2 minutes: swap in a fresh one shortly before.
-    clearTimeout(state.expiry);
-    state.expiry = setTimeout(function () { load(state.type, false); }, 110 * 1000);
+    state.expiresAt = performance.now() + 110 * 1000;
+    startExpiry();
   }
 
-  function load(type, focusAfter) {
-    prompt.textContent = "Loading…";
-    fetch(box.dataset.newUrl + "?type=" + encodeURIComponent(type), { credentials: "same-origin" })
+  function startExpiry() {
+    clearTimeout(state.expiry);
+    state.expiry = setTimeout(function () { load(false); }, Math.max(0, state.expiresAt - performance.now()));
+  }
+
+  function focusAnswer() {
+    ({ grid: grid, slider: handle }[state.type] || answer).focus();
+  }
+
+  // Wrong answer, tries left: same check, with the answer still there to correct.
+  function retry() {
+    setBusy(false);
+    startExpiry();
+    telInput.value = ""; state.keys = null;     // the slider must be moved again
+    focusAnswer();
+    if (state.type === "text" || state.type === "math") answer.select();
+  }
+
+  // While busy, Verify is off. It must be on again when the pop-up closes: it is the
+  // form's first submit button, so Enter in the username box depends on it.
+  function setBusy(on) {
+    verify.disabled = on;
+    box.classList.toggle("busy", on);
+  }
+
+  function showError(el, message) {
+    el.textContent = message || "";
+    el.hidden = !message;
+  }
+
+  var loads = 0;
+  function load(focusAfter) {
+    var mine = ++loads;                         // ignore replies to older requests
+    setBusy(true);
+    fetch(box.dataset.newUrl, { credentials: "same-origin" })
       .then(function (r) {
-        if (r.status === 429) throw new Error("Too many new challenges - wait a minute, then press New.");
-        if (!r.ok) throw new Error("Could not load a security check. Press New to try again.");
+        if (r.status === 429) throw new Error("Too many new checks. Wait a minute, then try again.");
+        if (!r.ok) throw new Error("Could not load a security check. Press the arrow to try again.");
         return r.json();
       })
       .then(function (data) {
+        if (mine !== loads || !box.open) return;
+        setBusy(false);
         apply(data);
-        if (focusAfter) {
-          var target = { grid: tiles[0], slider: handle }[data.type] || answer;
-          if (target) target.focus();
-        }
+        if (focusAfter) focusAnswer();
       })
-      .catch(function (err) { prompt.textContent = err.message; });
+      .catch(function (err) { if (mine === loads) { box.classList.remove("busy"); refresh.hidden = false; showError(captchaError, err.message); } });
   }
 
-  // ---------------- tabs + refresh ----------------
-  tabs.forEach(function (tab, i) {
-    tab.addEventListener("click", function () { load(tab.dataset.type, true); });
-    tab.addEventListener("keydown", function (e) {   // arrow keys move between tabs (ARIA tabs pattern)
-      var j = null;
-      if (e.key === "ArrowRight") j = (i + 1) % tabs.length;
-      else if (e.key === "ArrowLeft") j = (i - 1 + tabs.length) % tabs.length;
-      else if (e.key === "Home") j = 0;
-      else if (e.key === "End") j = tabs.length - 1;
-      if (j === null) return;
-      e.preventDefault();
-      tabs[j].focus();
-    });
+  // ---------------- pop-up ----------------
+  function showHelp(on) {
+    help.hidden = !on;
+    info.setAttribute("aria-expanded", String(on));
+  }
+  info.addEventListener("click", function () { showHelp(help.hidden); });
+
+  function openPopup() {
+    showError(formError, "");
+    showFieldErrors({});
+    showError(captchaError, "");
+    lead.textContent = "Security check";
+    prompt.textContent = "Loading…";
+    example.hidden = true;
+    wrong = 0;
+    refresh.hidden = true;
+    showHelp(false);
+    box.classList.add("first-load");
+    box.showModal();                            // the browser traps focus and closes on Esc
+    load(true);
+  }
+  box.addEventListener("close", function () {
+    loads++;
+    clearTimeout(state.expiry);
+    setBusy(false);
+    answer.value = ""; telInput.value = "";     // the next attempt needs a new check
+    tiles.forEach(function (t) { t.setAttribute("aria-pressed", "false"); });
   });
-  $("captcha-refresh").addEventListener("click", function () { load(state.type, true); });
+  $("captcha-close").addEventListener("click", function () { box.close(); });
+  // pointerdown, not click: a slider drag that ends outside must not close the pop-up.
+  box.addEventListener("pointerdown", function (e) { if (e.target === box) box.close(); });
+  refresh.addEventListener("click", function () {
+    showError(captchaError, "");
+    load(true);
+  });
 
+  // ---------------- send the form ----------------
+  // Sign-up: put each message under its field, as templates/accounts/_field.html does.
+  function showFieldErrors(errors) {
+    form.querySelectorAll(".field.has-error").forEach(function (f) {
+      f.classList.remove("has-error");
+      f.querySelectorAll("small.error").forEach(function (e) { e.remove(); });
+    });
+    var first = null;
+    Object.keys(errors).forEach(function (name) {
+      var input = form.elements[name], field = input && input.closest(".field");
+      if (!field) return;
+      field.classList.add("has-error");
+      errors[name].forEach(function (message) {
+        var el = document.createElement("small");
+        el.className = "error";
+        el.textContent = message;               // textContent: never HTML
+        field.appendChild(el);
+      });
+      first = first || input;
+    });
+    return first;
+  }
 
-  // ---------------- initial state from the server-rendered markup ----------------
-  apply({ type: box.dataset.type, width: box.dataset.width, piece_y: box.dataset.pieceY,
-          piece_size: box.dataset.pieceSize, hard: !hardNote.hidden });
+  function backToForm(message, fieldErrors) {
+    if (box.open) box.close();
+    showError(formError, message);
+    if (!isLogin) {                             // keep what was typed: only the marked fields need fixing
+      (showFieldErrors(fieldErrors || {}) || form.elements.username).focus();
+      return;
+    }
+    var password = $("id_password");
+    password.value = "";
+    form.dispatchEvent(new Event("change"));    // rail.js: the password step is open again
+    password.focus();
+  }
+
+  function send() {
+    if (!answer.value.trim() || (state.type === "slider" && !telInput.value)) {
+      showError(captchaError, { grid: "Please select all matching images.", slider: "Please drag the piece into the gap." }[state.type] ||
+                              "Please type your answer.");
+      return;
+    }
+    showError(captchaError, "");
+    setBusy(true);
+    clearTimeout(state.expiry);
+    fetch(form.action, { method: "POST", body: new FormData(form), credentials: "same-origin",
+                         headers: { "X-Requested-With": "fetch" } })
+      .then(function (r) {
+        if (r.status === 429) return { error: "Too many attempts. Please wait a minute and try again." };
+        if ((r.headers.get("Content-Type") || "").indexOf("application/json") !== 0) {
+          window.location.reload();             // e.g. blocked, or signed in from another tab
+          return null;
+        }
+        return r.json();
+      })
+      .then(function (data) {
+        if (!data) return;
+        if (data.redirect) { window.location.assign(data.redirect); return; }
+        if (data.expired) { window.location.reload(); return; }
+        if (data.captcha_error) {
+          if (!box.open) return;
+          showError(captchaError, data.captcha_error);
+          if (++wrong >= SHOW_REFRESH_AFTER) refresh.hidden = false;
+          if (data.captcha_new) load(true); else retry();
+          return;
+        }
+        backToForm(data.error, data.field_errors);
+      })
+      .catch(function () { backToForm("Could not reach the server. Check your connection and try again."); });
+  }
+
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (box.open) { if (!verify.disabled) send(); }
+    else if (form.reportValidity()) openPopup();
+  });
+
+  if (box.open) box.close();                    // the server renders it open for browsers without JavaScript
   img.addEventListener("load", place);
   window.addEventListener("resize", place);
 })();

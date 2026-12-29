@@ -4,42 +4,30 @@
 <div class="hp" aria-hidden="true">
   <label for="{{ form.website.id_for_label }}">{{ form.website.label }}</label>{{ form.website }}
 </div>
+{# A pop-up: captcha.js opens it when the form is submitted. Without JavaScript a text or math check is shown in the page after the first submit. #}
 {% if form.require_captcha %}
 {% with p=form.captcha_challenge.payload %}
-<fieldset class="captcha field{% if form.captcha.errors %} has-error{% endif %}" id="captcha-box"
-          data-new-url="{% url 'captcha:new' %}" data-type="{{ p.type }}"
-          data-piece-y="{{ p.piece_y|default_if_none:'' }}" data-piece-size="{{ p.piece_size|default_if_none:'' }}"
-          data-width="{{ p.width|default_if_none:'' }}" data-height="{{ p.height|default_if_none:'' }}">
-  <legend>Security check</legend>
-
-  <div class="captcha-tabs" role="tablist" aria-label="Security check type">
-    <button type="button" role="tab" class="captcha-tab" data-type="text" aria-controls="captcha-panel"
-            aria-selected="{% if p.type == 'text' %}true{% else %}false{% endif %}">Text</button>
-    <button type="button" role="tab" class="captcha-tab" data-type="math" aria-controls="captcha-panel"
-            aria-selected="{% if p.type == 'math' %}true{% else %}false{% endif %}">Maths</button>
-    <button type="button" role="tab" class="captcha-tab" data-type="grid" aria-controls="captcha-panel"
-            aria-selected="{% if p.type == 'grid' %}true{% else %}false{% endif %}">Shapes</button>
-    <button type="button" role="tab" class="captcha-tab" data-type="slider" aria-controls="captcha-panel"
-            aria-selected="{% if p.type == 'slider' %}true{% else %}false{% endif %}">Slider</button>
-    <button type="button" class="btn btn-secondary btn-small captcha-refresh" id="captcha-refresh"
-            aria-label="Get a new security check">↻ New</button>
+<dialog class="captcha" id="captcha-box"{% if p %} open{% endif %} aria-labelledby="captcha-head"
+        data-new-url="{% url 'captcha:new' %}" data-type="{{ p.type }}">
+  <div class="captcha-head">
+    <div id="captcha-head" aria-live="polite">
+      <p class="captcha-lead" id="captcha-lead">{{ p.lead }}</p>
+      <p class="captcha-prompt" id="captcha-prompt">{{ p.prompt }}</p>
+    </div>
+    <img class="captcha-example" id="captcha-example" alt="" hidden>
   </div>
-  <noscript><p class="muted small">Shapes and Slider need JavaScript - use Text or Maths.</p></noscript>
 
-  <div id="captcha-panel" role="tabpanel">
-    <p class="captcha-prompt" id="captcha-prompt" aria-live="polite">{{ p.prompt }}</p>
-    <p class="muted small" id="captcha-hard" {% if not p.hard %}hidden{% endif %}>Made a little harder after failed attempts.</p>
-
+  <div class="captcha-body field">
     <div class="captcha-stage" id="captcha-stage">
-      <img id="captcha-image" src="{{ p.image }}" alt="{{ p.alt }}">
-      <div class="captcha-grid" id="captcha-grid" role="group" aria-label="Shape tiles - select every matching tile"
+      <img id="captcha-image" {% if p %}src="{{ p.image }}" {% endif %}alt="{{ p.alt }}">
+      <div class="captcha-grid" id="captcha-grid" role="group" tabindex="-1" aria-labelledby="captcha-head"
            {% if p.type != "grid" %}hidden{% endif %}>
         {% for i in "012345678" %}
           <button type="button" class="captcha-tile" data-index="{{ i }}" aria-pressed="false"
-                  aria-label="Tile {{ forloop.counter }} of 9"></button>
+                  aria-label="Image {{ forloop.counter }} of 9"></button>
         {% endfor %}
       </div>
-      <img id="captcha-piece" class="captcha-piece" src="{{ p.piece|default:'' }}" alt="" {% if p.type != "slider" %}hidden{% endif %}>
+      <img id="captcha-piece" class="captcha-piece" {% if p.piece %}src="{{ p.piece }}" {% endif %} alt="" {% if p.type != "slider" %}hidden{% endif %}>
     </div>
 
     <div class="captcha-slider" id="captcha-slider" {% if p.type != "slider" %}hidden{% endif %}>
@@ -56,12 +44,24 @@
              autocapitalize="characters" spellcheck="false" placeholder="Type your answer"
              aria-describedby="captcha-prompt">
     </div>
+    <p class="error" id="captcha-error" role="alert"{% if not form.captcha.errors or not form.data.captcha_key %} hidden{% endif %}>{% if form.data.captcha_key %}{{ form.captcha.errors.0 }}{% endif %}</p>
+    <p class="captcha-help" id="captcha-help" hidden>{{ p.help }}</p>
+  </div>
+
+  <div class="captcha-foot">
+    <button type="button" class="captcha-icon" id="captcha-refresh" hidden title="Get a different check" aria-label="Get a different check">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg>
+    </button>
+    <button type="button" class="captcha-icon" id="captcha-info" title="Help" aria-label="Help" aria-expanded="false" aria-controls="captcha-help">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.1"/></svg>
+    </button>
+    <button type="button" class="captcha-cancel" id="captcha-close">Cancel</button>
+    <button type="submit" class="btn" id="captcha-verify">Verify</button>
   </div>
 
   <input type="hidden" name="captcha_key" id="captcha-key" value="{{ p.key }}">
   <input type="hidden" name="captcha_type" id="captcha-type" value="{{ p.type }}">
   <input type="hidden" name="captcha_telemetry" id="captcha-telemetry" value="">
-  {% for error in form.captcha.errors %}<small class="error" role="alert">{{ error }}</small>{% endfor %}
-</fieldset>
+</dialog>
 {% endwith %}
 {% endif %}

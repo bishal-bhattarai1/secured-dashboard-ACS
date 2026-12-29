@@ -248,7 +248,7 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 # ---------- Account lockout, rate limiting, intrusion detection ----------
-LOCKOUT_THRESHOLD = 5             # failed logins before the account locks
+LOCKOUT_THRESHOLD = 3             # wrong passwords in a row before the account locks
 LOCKOUT_BASE_SECONDS = 60         # 1 min, doubling each time (exponential back-off)
 LOCKOUT_MAX_SECONDS = 60 * 60     # capped so attackers cannot lock a user out forever
 
@@ -264,9 +264,8 @@ if DEMO_MODE:
 # (max requests, window seconds) per client IP, per action.
 RATE_LIMITS = {
     "login": (10, 60),
-    "register": (5, 60),           # the invitation sign-up form
+    "register": (5, 60),           # both sign-up forms (public and invitation)
     "invite_link": (20, 60),       # opening invitation links
-    "send_invite": (10, 60),       # admin sending invitations
     "verify_2fa": (5, 60),
     "verify_email": (10, 60),
     "resend_otp": (3, 60),
@@ -294,7 +293,6 @@ TRUSTED_PROXY_COUNT = int(os.environ.get("TRUSTED_PROXY_COUNT", "0"))
 CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "securereg"}}
 
 # ---------- CAPTCHA ----------
-CAPTCHA_DEFAULT_TYPE = "text"         # text | math | grid | slider (users switch with tabs)
 CAPTCHA_LENGTH = 5                    # characters in a text challenge
 CAPTCHA_HARD_LENGTH = 7               # ...after CAPTCHA_HARD_AFTER_FAILURES failures (also noisier)
 CAPTCHA_HARD_AFTER_FAILURES = 2       # adaptive difficulty, counted per session
@@ -319,7 +317,11 @@ PENDING_REGISTRATION_TTL_SECONDS = 30 * 60  # unverified sign-ups are forgotten 
 PASSWORD_CODE_MAX_SENDS = 3                 # per account...
 PASSWORD_CODE_WINDOW_SECONDS = 60 * 60      # ...per hour
 
-# Sign-up is by admin invitation only (accounts.models.Invitation).
+# Public sign-up: how often codes may be requested for one ADDRESS, whoever asks.
+SIGNUP_EMAIL_MAX_STARTS = 3                 # per address...
+SIGNUP_EMAIL_WINDOW_SECONDS = 60 * 60       # ...per hour
+
+# Sign-up by a single-use invitation link (accounts.models.Invitation).
 INVITE_TTL_HOURS = 48                       # an invitation link works for 2 days, once
 
 # Outgoing email through Gmail, using an APP PASSWORD (never the normal one).
@@ -396,7 +398,9 @@ STORAGES = {
     # ?v=<mtime> on every static URL so browsers never run stale JS/CSS (securereg/storage.py)
     "staticfiles": {"BACKEND": "securereg.storage.VersionedStaticFilesStorage"},
 }
-WHITENOISE_AUTOREFRESH = DEBUG
+# Under runserver, look files up on every request. Otherwise WhiteNoise remembers each
+# file's size from start-up and cuts off a script that was edited (and grew) since.
+WHITENOISE_AUTOREFRESH = DEBUG or "runserver" in sys.argv
 
 LANGUAGE_CODE = "en-gb"
 TIME_ZONE = "Asia/Kathmandu"   # times are saved in UTC and shown in Nepal time

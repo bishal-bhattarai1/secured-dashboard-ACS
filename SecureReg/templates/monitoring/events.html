@@ -10,6 +10,7 @@
     <input type="text" name="q" value="{{ q }}" placeholder="Username or IP address" aria-label="Username or IP address">
     <select name="type" aria-label="Event type">
       <option value="">All events</option>
+      <option value="honeypot"{% if etype == "honeypot" %} selected{% endif %}>All honeypot hits</option>
       {% for t in types %}<option value="{{ t }}"{% if t == etype %} selected{% endif %}>{{ t|event_label }}</option>{% endfor %}
     </select>
     <select name="severity" aria-label="Severity">
@@ -18,17 +19,21 @@
       <option value="warning"{% if severity == "warning" %} selected{% endif %}>Warning</option>
       <option value="critical"{% if severity == "critical" %} selected{% endif %}>Critical</option>
     </select>
+    <select name="period" aria-label="Period">
+      <option value="">Any time</option>
+      <option value="24h"{% if last24 %} selected{% endif %}>Last 24 hours</option>
+    </select>
     <button class="btn btn-small" type="submit">Filter</button>
-    {% if q or etype or severity %}<a class="small" href="{% url 'monitoring:events' %}">Clear filters</a>{% endif %}
+    {% if q or etype or severity or last24 %}<a class="small" href="{% url 'monitoring:events' %}">Clear filters</a>{% endif %}
   </form>
   <div class="table-wrap"><table>
     <thead><tr><th>Time</th><th>Event</th><th>User</th><th>IP</th><th>Page</th><th>Details</th></tr></thead>
     <tbody>{% for e in page %}
-      <tr><td>{{ e.timestamp|date:"j M, H:i:s" }}</td>
+      <tr><td class="nowrap">{{ e.timestamp|date:"j M, H:i:s" }}</td>
         <td><span class="badge badge-{{ e.severity }}">{{ e.severity }}</span> {{ e.event_type|event_label }}<br><code class="muted small">{{ e.event_type }}</code></td>
-        <td>{{ e.username|default:"-" }}</td><td>{% if e.ip_address %}<code>{{ e.ip_address }}</code>{% else %}-{% endif %}</td>
+        <td>{% if e.user_url %}<a href="{{ e.user_url }}">{{ e.username }}</a>{% else %}{{ e.username|default:"-" }}{% endif %}</td><td>{% if e.ip_address %}<code>{{ e.ip_address }}</code>{% else %}-{% endif %}</td>
         <td class="small">{{ e.path|default:"-" }}</td>
-        <td class="small">{% for k, v in e.details.items %}{{ k }}={{ v }} {% endfor %}</td></tr>
+        <td class="small">{% for k, v in e.details.items %}<span class="detail"><span class="muted">{{ k|detail_label }}</span> {{ v }}</span>{% empty %}<span class="muted">-</span>{% endfor %}</td></tr>
     {% empty %}<tr><td colspan="6" class="muted">No events match these filters.</td></tr>{% endfor %}</tbody>
   </table></div>
   {% include "monitoring/_pager.html" %}

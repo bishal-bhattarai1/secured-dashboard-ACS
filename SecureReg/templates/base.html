@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   {# SECURITY: no inline <script> or <style> anywhere - the strict CSP would block them. #}
   <title>{% block title %}SecureReg{% endblock %} | SecureReg</title>
-  <link rel="preload" href="{% static 'fonts/plex/ibm-plex-sans-400.woff2' %}" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="{% static 'fonts/plex/ibm-plex-sans-condensed-600.woff2' %}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{% static 'fonts/inter/inter-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" type="image/svg+xml" href="{% static 'img/favicon.svg' %}">
   <link rel="stylesheet" href="{% static 'css/style.css' %}">
+  <script src="{% static 'js/theme.js' %}"></script>{# in <head>, not deferred: sets the colours before anything is drawn #}
   {% block extra_head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
@@ -16,13 +17,12 @@
   <header class="topbar">
     {% include "partials/brand.html" %}
     {% if user.is_authenticated %}
-      {% url 'accounts:dashboard' as u_dash %}{% url 'accounts:setup_2fa' as u_2fa %}{% url 'accounts:change_password' as u_pw %}
+      {# Two-factor and Password are opened from My account, so its link stays marked on those pages too. #}
       <nav class="nav" aria-label="Main">
-        <a href="{{ u_dash }}"{% if request.path == u_dash %} aria-current="page"{% endif %}>My account</a>
-        <a href="{{ u_2fa }}"{% if request.path == u_2fa %} aria-current="page"{% endif %}>Two-factor</a>
-        <a href="{{ u_pw }}"{% if request.path == u_pw %} aria-current="page"{% endif %}>Password</a>
+        <a href="{% url 'accounts:dashboard' %}"{% if request.resolver_match.app_name == "accounts" %} aria-current="{% if request.resolver_match.url_name == 'dashboard' %}page{% else %}true{% endif %}"{% endif %}>My account</a>
         {% if user.is_admin %}<a class="nav-admin" href="{% url 'monitoring:dashboard' %}">Admin panel</a>{% endif %}
       </nav>
+      {% include "partials/theme_toggle.html" %}
       <div class="nav-user">
         <span class="nav-who" title="Signed in as {{ user.username }}">
           <span class="nav-avatar" aria-hidden="true">{{ user.username|slice:":1"|upper }}</span>
@@ -34,7 +34,11 @@
         </form>
       </div>
     {% else %}
-      <nav class="nav" aria-label="Main"><a href="{% url 'accounts:login' %}">Sign in</a></nav>
+      <nav class="nav" aria-label="Main">
+        <a href="{% url 'accounts:login' %}">Sign in</a>
+        <a href="{% url 'accounts:register' %}">Create account</a>
+      </nav>
+      {% include "partials/theme_toggle.html" %}
     {% endif %}
   </header>
   {% include "partials/banners.html" %}

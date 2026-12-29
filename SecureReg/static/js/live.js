@@ -39,10 +39,17 @@
     return n;
   }
 
-  function metaPart(label, value) {
+  function metaPart(label, value, href) {
     var span = el("span");
     span.appendChild(document.createTextNode(label + " "));
-    span.appendChild(el("code", "", value));
+    var code = el("code", "", value);
+    if (href) {   // built by the server from the account's id, never from the event's text
+      var link = el("a");
+      link.href = href;
+      link.appendChild(code);
+      code = link;
+    }
+    span.appendChild(code);
     return span;
   }
 
@@ -51,7 +58,7 @@
     li.appendChild(el("span", "feed-time", e.time));
     li.appendChild(el("span", "feed-what", e.label));
     var meta = el("span", "feed-meta");
-    if (e.username) meta.appendChild(metaPart("user", e.username));
+    if (e.username) meta.appendChild(metaPart("user", e.username, e.user_url));
     if (e.ip) meta.appendChild(metaPart("IP", e.ip));
     if (e.path) meta.appendChild(el("span", "", e.path));
     if (e.admin_test) meta.appendChild(el("span", "", "admin test, not blocked"));
@@ -72,6 +79,7 @@
       }
       if (n.textContent !== value) {
         n.textContent = value;
+        n.classList.toggle("zero", value === "0");
         n.classList.add("bumped");
         window.setTimeout(function () { n.classList.remove("bumped"); }, 1400);
       }

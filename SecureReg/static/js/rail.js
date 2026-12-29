@@ -2,7 +2,7 @@
  * rail.js - lights up the checkpoint rail as the person fills in the form.
  *
  * Purely a guide: it reads what the other scripts already show (the strength
- * checklist, the passwords-match line, the CAPTCHA inputs). The server checks
+ * meter, the passwords-match line). The server checks
  * everything again on submit.
  */
 (function () {
@@ -15,22 +15,13 @@
   function $(id) { return document.getElementById(id); }
   function val(id) { var el = $(id); return el ? el.value.trim() : ""; }
 
-  function humanDone() {
-    var box = $("captcha-box");
-    if (!box) return null;                       // no CAPTCHA on this form
-    var type = val("captcha-type");
-    if (type === "grid") return !!box.querySelector('.captcha-tile[aria-pressed="true"]');
-    if (type === "slider") return val("captcha-telemetry") !== "";
-    return val("id_captcha_answer").length >= 1;
-  }
-
   var checks = {
     register: {
       details: function () {
         return /^[A-Za-z0-9_.\-]{3,30}$/.test(val("id_username")) && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(val("id_email"));
       },
       password: function () {
-        var strong = document.querySelector('#strength-checklist [data-rule="strong_enough"]');
+        var strong = $("strength");
         var match = $("password-match");
         return !!(strong && strong.classList.contains("ok") && match && match.classList.contains("ok"));
       },
@@ -38,13 +29,14 @@
     },
     login: {
       password: function () { return val("id_username") !== "" && val("id_password") !== ""; },
-      human: humanDone,
       "2fa": function () { return false; }
     }
   }[flow];
   if (!checks) return;
 
-  var STATUS = { done: "Passed", current: "In progress", todo: "", skip: "Not needed" };
+  // Sign-in is only checked on the server, so do not claim that anything "passed" yet.
+  var STATUS = flow === "login" ? { done: "Entered", current: "", todo: "", skip: "" }
+                                : { done: "Passed", current: "In progress", todo: "", skip: "Not needed" };
 
   function update() {
     var items = rail.querySelectorAll(".checkpoint");
@@ -80,7 +72,7 @@
   // The strength result arrives from the server a moment later: watch for it.
   if (window.MutationObserver) {
     var obs = new MutationObserver(update);
-    ["strength-checklist", "password-match", "captcha-box"].forEach(function (id) {
+    ["strength", "password-match"].forEach(function (id) {
       var el = $(id);
       if (el) obs.observe(el, { attributes: true, subtree: true, attributeFilter: ["class", "aria-pressed", "value"] });
     });

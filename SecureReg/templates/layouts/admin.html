@@ -3,25 +3,26 @@
 {% block shell %}
 <div class="admin">
   <aside class="sidebar">
-    {% include "partials/brand.html" %}
+    <div class="side-top">{% include "partials/brand.html" %}{% include "partials/theme_toggle.html" %}</div>
     <p class="side-section">Admin panel</p>
     {% with n=request.resolver_match.url_name %}
     <nav class="side-nav" aria-label="Admin panel">
       <a href="{% url 'monitoring:dashboard' %}"{% if n == "dashboard" %} aria-current="page"{% endif %}>Security monitor</a>
       <a href="{% url 'monitoring:users' %}"{% if n == "users" or n == "user_detail" %} aria-current="page"{% endif %}>Users</a>
-      <a href="{% url 'monitoring:invitations' %}"{% if n == "invitations" %} aria-current="page"{% endif %}>Invite users</a>
       <a href="{% url 'monitoring:events' %}"{% if n == "events" %} aria-current="page"{% endif %}>All events</a>
       <a href="{% url 'monitoring:honeypot' %}"{% if n == "honeypot" %} aria-current="page"{% endif %}>Honeypot
         <span class="side-count" id="side-hp" data-stat="hp_hits" data-live-url="{% url 'monitoring:live_api' %}" title="Honeypot hits in the last 24 hours"></span></a>
     </nav>
     {% endwith %}
     <div class="side-user">
-      <span class="muted">Signed in as</span>
-      <strong>{{ user.username }}</strong>
+      <div class="user-cell side-who">
+        <span class="avatar avatar-admin" aria-hidden="true">{{ user.username|slice:":1" }}</span>
+        <div><strong><span class="sr-only">Signed in as </span>{{ user.username }}</strong><span class="muted">Administrator</span></div>
+      </div>
       <div class="links">
-        <a href="{% url 'accounts:dashboard' %}">My account</a>
+        <a class="btn btn-secondary btn-small" href="{% url 'accounts:dashboard' %}">My account</a>
         <form method="post" action="{% url 'accounts:logout' %}" class="inline-form">
-          {% csrf_token %}<button type="submit" class="btn-link">Sign out</button>
+          {% csrf_token %}<button type="submit" class="btn btn-secondary btn-small">Sign out</button>
         </form>
       </div>
     </div>

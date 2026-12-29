@@ -1,14 +1,30 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}Backup codes{% endblock %}
-{% block container_class %}narrow{% endblock %}
 {% block content %}
 <div class="page-head">
-  <h1>Two-factor is on</h1>
+  <h1>{{ heading }}</h1>
   <p class="lede">Save these backup codes somewhere safe. Each works once, if you lose your phone.</p>
 </div>
+<div class="grid grid-2-1">
 <section class="panel">
   <div class="alert alert-warning">These codes are shown <strong>only once</strong>. We keep only scrambled copies, so we cannot show them again.</div>
-  <ul class="codes">{% for c in codes %}<li><code>{{ c }}</code></li>{% endfor %}</ul>
+  <ul class="codes" id="backup-codes" data-username="{{ user.username }}">{% for c in codes %}<li><code>{{ c }}</code></li>{% endfor %}</ul>
+  <div class="codes-save">
+    <button type="button" class="btn btn-secondary" id="download-codes" hidden>Download codes</button>
+    <button type="button" class="btn btn-secondary" id="copy-codes" hidden>Copy codes</button>
+  </div>
+  <p class="small copy-note" id="codes-note" role="status"></p>
   <a class="btn btn-block" href="{% url 'accounts:dashboard' %}">I have saved my codes</a>
 </section>
+<aside class="panel" aria-labelledby="keep-h">
+  <h2 id="keep-h">Where to keep them</h2>
+  <ul class="facts-list">
+    <li><strong>Best: a password manager</strong>Put them in the notes of your SecureReg entry.</li>
+    <li><strong>Or print them</strong>Keep the paper somewhere only you can reach.</li>
+    <li><strong>Not in a shared folder or chat</strong>Anyone with your password and a code could sign in.</li>
+  </ul>
+</aside>
+</div>
 {% endblock %}
+{% block scripts %}<script src="{% static 'js/backup_codes.js' %}"></script>{% endblock %}

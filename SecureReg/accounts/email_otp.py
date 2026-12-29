@@ -3,7 +3,7 @@ accounts/email_otp.py - 6-digit email code at sign-up.
 
 1. The sign-up form is valid, but NO account is created yet. The details wait
    in the server-side session, encrypted; the password is already a hash.
-2. A random 6-digit code is emailed to the invited address.
+2. A random 6-digit code is emailed to the given address.
 3. The right code creates the account, so the mailbox is proven first.
 
 SECURITY: only a keyed HMAC of the code is stored, compared in constant time.
@@ -89,12 +89,12 @@ def _new_code(pending):
 
 
 # ------------------------------------------------------------------ public
-def start(session, username, email, raw_password, invite_id):
+def start(session, username, email, raw_password, invite_id=None):
     """Begin a pending registration and return the first code to email."""
     pending = {
         "username": username,
         "email": email,
-        "invite_id": invite_id,   # re-checked when the code is entered (it may be revoked meanwhile)
+        "invite_id": invite_id,   # None = public sign-up; else re-checked when the code is entered
         # Hashed NOW with the normal peppered Argon2id hasher; the plaintext
         # password is not kept anywhere after this request.
         "password_hash": make_password(raw_password),

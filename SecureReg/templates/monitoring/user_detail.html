@@ -2,7 +2,7 @@
 {% load static security_tags %}
 {% block title %}{{ target.username }}{% endblock %}
 {% block content %}
-<p class="small"><a href="{% url 'monitoring:users' %}">Back to all users</a></p>
+<p class="back-link"><a href="{% url 'monitoring:users' %}">&larr; Back to all users</a></p>
 <div class="admin-head">
   <div class="user-cell">
     <span class="avatar{% if target.is_admin %} avatar-admin{% endif %}" aria-hidden="true">{{ target.username|slice:":1" }}</span>
@@ -20,9 +20,10 @@
       <dt>Email</dt><dd>{{ target.email|default:"None" }}</dd>
       <dt>Joined</dt><dd>{{ target.date_joined|date:"j M Y, H:i" }}</dd>
       <dt>Last sign-in</dt><dd>{{ target.last_login|date:"j M Y, H:i"|default:"Never" }}{% if target.last_login_ip %} from <code>{{ target.last_login_ip }}</code>{% endif %}</dd>
-      <dt>Password changed</dt><dd>{{ target.password_changed_at|timesince }} ago</dd>
+      <dt>Password changed</dt><dd>{{ target.password_changed_at|date:"j M Y, H:i" }}</dd>
       <dt>Old passwords kept</dt><dd>{{ history_count }} (as hashes, to block reuse)</dd>
       <dt>Two-factor</dt><dd>{% if target.totp_enabled %}On, {{ backup_codes_left }} backup code{{ backup_codes_left|pluralize }} left{% else %}Off{% endif %}</dd>
+      <dt>Wrong passwords</dt><dd>{{ wrong_24h }} in the last 24 hours</dd>
       <dt>Failed sign-ins</dt><dd>{{ target.failed_login_count }} in a row, {{ target.lockout_count }} lockout{{ target.lockout_count|pluralize }} so far</dd>
       <dt>Locked until</dt><dd>{% if target.locked_until and target.locked_until > now %}{{ target.locked_until|date:"j M, H:i:s" }}{% else %}Not locked{% endif %}</dd>
     </dl>
@@ -31,7 +32,7 @@
 
   <section class="panel">
     <h2>What this account can do</h2>
-    <ul class="perm-list">{% for p in permissions %}<li><code>{{ p }}</code></li>{% empty %}<li class="muted">Nothing: the account is deactivated.</li>{% endfor %}</ul>
+    <ul class="perm-list">{% for p in permissions %}<li title="{{ p }}">{{ p|permission_label }}</li>{% empty %}<li class="muted">Nothing: the account is deactivated.</li>{% endfor %}</ul>
     <h2>Actions</h2>
     {% if is_self %}
       <p class="muted">This is your own account. Admins can't change their own role or status here, so nobody locks themselves out by mistake.</p>
@@ -60,8 +61,8 @@
 </div>
 
 {% if not is_self and not target.is_superuser %}
-<section class="panel">
-  <h2>Delete account</h2>
+<details class="panel danger-zone">
+  <summary><span><strong>Delete account</strong> <span class="muted small">Permanent. Opens a form that asks you to confirm.</span></span></summary>
   <p>Permanently removes <strong>{{ target.username }}</strong>, with its password history, 2FA and backup codes.
     This cannot be undone. Their past activity stays in the audit log. To only stop them signing in, use
     <em>Deactivate account</em> instead.</p>
@@ -73,17 +74,17 @@
     </div>
     <button type="submit" class="btn btn-danger">Delete account permanently</button>
   </form>
-</section>
+</details>
 {% endif %}
 
 <section class="panel"><h2>Activity for this account</h2>
   <div class="table-wrap"><table>
     <thead><tr><th>Time</th><th>Event</th><th>By</th><th>IP</th><th>Details</th></tr></thead>
     <tbody>{% for e in events %}
-      <tr><td>{{ e.timestamp|date:"j M, H:i:s" }}</td>
+      <tr><td class="nowrap">{{ e.timestamp|date:"j M, H:i:s" }}</td>
         <td><span class="badge badge-{{ e.severity }}">{{ e.severity }}</span> {{ e.event_type|event_label }}</td>
-        <td>{{ e.username|default:"-" }}</td><td>{% if e.ip_address %}<code>{{ e.ip_address }}</code>{% else %}-{% endif %}</td>
-        <td class="small">{% for k, v in e.details.items %}{{ k }}={{ v }} {% endfor %}</td></tr>
+        <td>{% if e.user_url %}<a href="{{ e.user_url }}">{{ e.username }}</a>{% else %}{{ e.username|default:"-" }}{% endif %}</td><td>{% if e.ip_address %}<code>{{ e.ip_address }}</code>{% else %}-{% endif %}</td>
+        <td class="small">{% for k, v in e.details.items %}<span class="detail"><span class="muted">{{ k|detail_label }}</span> {{ v }}</span>{% empty %}<span class="muted">-</span>{% endfor %}</td></tr>
     {% empty %}<tr><td colspan="5" class="muted">No activity yet.</td></tr>{% endfor %}</tbody>
   </table></div>
 </section>

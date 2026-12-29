@@ -29,6 +29,8 @@ EVENT_LABELS = {
     "2fa_enabled": "Two-factor turned on",
     "2fa_disabled": "Two-factor turned off",
     "2fa_disable_failed": "Two-factor removal refused",
+    "2fa_codes_replaced": "New backup codes created",
+    "2fa_codes_refused": "New backup codes refused",
     "2fa_failed": "Wrong two-factor code",
     "captcha_failed": "Security check failed",
     "captcha_bot_drag": "Bot-like slider drag",
@@ -53,6 +55,18 @@ EVENT_LABELS = {
 
 def event_label(event_type):
     return EVENT_LABELS.get(event_type, event_type.replace("_", " ").capitalize())
+
+
+PERMISSION_LABELS = {
+    "account.view_own": "See their own account and activity",
+    "account.change_own": "Change their own password and two-factor",
+    "monitor.view": "Open the security monitor",
+    "users.view_all": "See every account",
+    "users.manage": "Change, lock and remove accounts",
+    "events.view_all": "Read the full audit log",
+    "ips.manage": "Block and unblock IP addresses",
+    "honeypot.manage": "Manage the honeypot",
+}
 
 
 def details_text(details):

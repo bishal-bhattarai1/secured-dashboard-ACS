@@ -1,10 +1,14 @@
+import html
 import json
+import re
+from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from monitoring.audit import log_event
 from monitoring.ids import detect_signatures, is_blocked
@@ -95,6 +99,75 @@ class DashboardAccessTests(TestCase):
         self.assertEqual(self.client.get(reverse("monitoring:dashboard")).status_code, 200)
         data = self.client.get(reverse("monitoring:stats_api")).json()
         self.assertEqual(len(data["labels"]), 24)
+
+    def test_figures_link_to_exactly_their_events(self):
+        counts = {"login_success": 4, "login_failed": 3, "registration_success": 2, "account_locked": 1}
+        old = timezone.now() - timedelta(hours=25)
+        for event_type, n in counts.items():
+            severity = "critical" if event_type == "account_locked" else "info"
+            for when in [timezone.now()] * n + [old]:                        # the old one must not be listed
+                SecurityEvent.objects.create(event_type=event_type, severity=severity, timestamp=when)
+        self.client.force_login(self.staff, backend="accounts.backends.LockoutModelBackend")
+        page = self.client.get(reverse("monitoring:dashboard"))
+        links = re.findall(r'<a class="score" href="([^"]+)"><span[^>]*data-stat="(\w+)">(\d+)<', page.content.decode())
+        self.assertEqual(len(links), 6)
+        for href, stat, shown in links:
+            if stat == "blocked_ips":
+                self.assertContains(page, f'id="{href[1:]}"')
+                continue
+            events = self.client.get(html.unescape(href)).context["page"].paginator
+            self.assertEqual(events.count, int(shown), stat)
+            self.assertGreater(events.count, 0, stat)
+
+    def test_honeypot_figures_link_to_exactly_their_events(self):
+        old = timezone.now() - timedelta(hours=25)
+        for event_type, n in {"honeypot_trap_visit": 3, "honeypot_trap_login": 2, "honeypot_triggered": 1}.items():
+            for when in [timezone.now()] * n + [old]:
+                SecurityEvent.objects.create(event_type=event_type, timestamp=when)
+        log_event(None, "login_failed", username="x")                         # not a honeypot hit
+        self.client.force_login(self.staff, backend="accounts.backends.LockoutModelBackend")
+        page = self.client.get(reverse("monitoring:honeypot")).content.decode()
+        links = re.findall(r'<a class="score" href="([^"]+)"><span[^>]*data-stat="(\w+)">(\d+)<', page)
+        found = {stat: (int(shown), self.client.get(html.unescape(href)).context["page"].paginator.count)
+                 for href, stat, shown in links if stat != "blocked_ips"}
+        self.assertEqual(found, {"hp_hits": (6, 6), "hp_logins": (2, 2), "hp_form": (1, 1), "hp_total": (9, 9)})
+        self.assertIn(f'href="{reverse("monitoring:dashboard")}#blocked-ips"', page)
+
+    def test_user_figures_link_to_exactly_those_users(self):
+        make = User.objects.create_user
+        make("boss", "b@example.com", "Tr4vel-Kettle-Orbit-91!", is_superuser=True)        # an admin whatever the role
+        make("phone", "p@example.com", "Tr4vel-Kettle-Orbit-91!", totp_enabled=True)
+        make("gone", "g@example.com", "Tr4vel-Kettle-Orbit-91!", is_active=False)
+        make("shut", "l@example.com", "Tr4vel-Kettle-Orbit-91!", locked_until=timezone.now() + timedelta(minutes=5))
+        self.client.force_login(self.staff, backend="accounts.backends.LockoutModelBackend")
+        page = self.client.get(reverse("monitoring:users")).content.decode()
+        links = re.findall(r'<a class="score" href="([^"]+)"><span[^>]*>(\d+)</span><span[^>]*>([^<]+)<', page)
+        found = {label: (int(shown), self.client.get(html.unescape(href)).context["page"].paginator.count)
+                 for href, shown, label in links}
+        self.assertEqual(found, {"Accounts": (6, 6), "Admins": (2, 2), "With two-factor": (1, 1),
+                                 "Locked now": (1, 1), "Deactivated": (1, 1)})
+
+    def test_event_details_are_readable_and_escaped(self):
+        log_event(None, "account_locked", username="user", lockout_count=2, reason="<b>x</b>")
+        self.client.force_login(self.staff, backend="accounts.backends.LockoutModelBackend")
+        page = self.client.get(reverse("monitoring:events"))
+        self.assertContains(page, '<span class="muted">Lockout count</span> 2')
+        self.assertNotContains(page, "<b>x</b>")
+        page = self.client.get(reverse("monitoring:user_detail", args=[self.user.pk]))
+        self.assertContains(page, "See their own account and activity")       # not the code name account.view_own
+
+    def test_usernames_in_logs_link_to_the_account(self):
+        log_event(None, "honeypot_trap_login", username="USER")               # any case, like sign-in
+        log_event(None, "honeypot_trap_login", username="<b>nobody</b>")      # no such account: plain text
+        self.client.force_login(self.staff, backend="accounts.backends.LockoutModelBackend")
+        url = reverse("monitoring:user_detail", args=[self.user.pk])
+        for name in ("events", "dashboard", "honeypot"):
+            page = self.client.get(reverse(f"monitoring:{name}"))
+            self.assertContains(page, f'<a href="{url}">')
+            self.assertNotContains(page, "<b>nobody")
+        live = self.client.get(reverse("monitoring:live_api")).json()["events"]
+        self.assertEqual({e["username"]: e["user_url"] for e in live if e["type"] == "honeypot_trap_login"},
+                         {"USER": url, "<b>nobody</b>": None})
 
     def test_unblock_is_post_only(self):
         b = BlockedIP.objects.create(ip_address="203.0.113.9", reason="t",

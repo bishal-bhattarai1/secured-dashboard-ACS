@@ -1,0 +1,2 @@
+{# Not shown once the password has expired: only the change-password page is allowed then. #}
+{% if not password_expired %}<p class="back-link"><a href="{% url 'accounts:dashboard' %}">&larr; Back to My account</a></p>{% endif %}

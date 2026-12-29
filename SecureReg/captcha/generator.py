@@ -4,10 +4,10 @@ the answer is never in the page.
 
   text   - 5 random characters (7 when hard), rotated, overlapping, with noise
   math   - "7 + 4 x 2 = ?" as an image
-  grid   - 3x3 shapes: "Select all TRIANGLES". Answer = the tile numbers
+  grid   - 3x3 photos: "Select all images with bridges". Answer = the tile numbers
   slider - drag the puzzle piece into the gap. Answer = the gap's x position
 
-generate(kind, hard) returns (answer, payload with the PNG images).
+generate(kind, hard) returns (answer, payload with the images).
 
 SECURITY: every answer comes from `secrets` (the OS CSPRNG). Python's `random`
 is predictable, so it is used only for visual jitter.
@@ -16,14 +16,16 @@ import io
 import math
 import random
 import secrets
+from functools import lru_cache
+from pathlib import Path
 
 from django.conf import settings
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # no 0/O/1/I/l
 WIDTH, HEIGHT = 240, 80
-SHAPES = ("circle", "square", "triangle", "star")
-GRID, TILE = 3, 80
+PHOTOS = Path(__file__).parent / "photos"         # <subject>/<nn>.jpg; not under static/, so never served as files
+GRID, TILE, EXAMPLE = 3, 160, 120
 SLIDER_W, SLIDER_H, PIECE = 300, 160, 56          # PIECE = bounding box of the piece incl. knobs
 
 
@@ -156,61 +158,63 @@ def render_math_image(question, hard=False):
 
 
 # ----------------------------------------------------------------- grid
-def _shape_layer(shape, size, colour, rotation):
-    layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    m = size * 0.12
-    box = [m, m, size - m, size - m]
-    fill = (*colour, 255)
-    if shape == "circle":
-        d.ellipse(box, fill=fill)
-    elif shape == "square":
-        d.rectangle([size * 0.2, size * 0.2, size * 0.8, size * 0.8], fill=fill)
-    elif shape == "triangle":
-        d.polygon([(size / 2, m), (size - m, size - m * 1.6), (m, size - m * 1.6)], fill=fill)
-    else:   # five-pointed star
-        cx = cy = size / 2
-        outer, inner = size / 2 - m, (size / 2 - m) * 0.42
-        pts = []
-        for k in range(10):
-            r = outer if k % 2 == 0 else inner
-            a = -math.pi / 2 + k * math.pi / 5
-            pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
-        d.polygon(pts, fill=fill)
-    if shape != "circle":
-        layer = layer.rotate(rotation, resample=Image.BICUBIC, expand=False)
-    return layer
+@lru_cache(maxsize=1)
+def photo_library():
+    """{"bridges": [photo, ...], ...}. The folder name is what the visitor is asked for."""
+    return {folder.name: [Image.open(f).convert("RGB") for f in sorted(folder.glob("*.jpg"))]
+            for folder in sorted(PHOTOS.iterdir()) if folder.is_dir()}
 
 
-def render_grid(target, layout, hard=False):
-    rnd = _rnd()
-    img = Image.new("RGB", (GRID * TILE, GRID * TILE), (255, 255, 255))
-    for idx, shape in enumerate(layout):
-        tile = Image.new("RGB", (TILE, TILE), _rand_colour(rnd, 205, 250))
-        td = ImageDraw.Draw(tile)
-        _noise(td, rnd, TILE, TILE, lines=3 if hard else 2, arcs=1, dots=180 if hard else 90)
-        size = rnd.randint(40, 62) if hard else rnd.randint(46, 62)
-        layer = _shape_layer(shape, size, _rand_colour(rnd, 20, 150), rnd.uniform(-35, 35))
-        tile.paste(layer, (rnd.randint(2, TILE - size - 2), rnd.randint(2, TILE - size - 2)), layer)
-        _noise(ImageDraw.Draw(tile), rnd, TILE, TILE, lines=2 if hard else 1, arcs=0, dots=60 if hard else 30)
-        img.paste(tile, ((idx % GRID) * TILE, (idx // GRID) * TILE))
-    d = ImageDraw.Draw(img)
-    for k in range(1, GRID):   # tile borders
-        d.line([(k * TILE, 0), (k * TILE, GRID * TILE)], fill=(255, 255, 255), width=3)
-        d.line([(0, k * TILE), (GRID * TILE, k * TILE)], fill=(255, 255, 255), width=3)
-    return _png(img)
+def _photo_tile(photo, rnd, size, hard=False):
+    """
+    The photo with a random crop, mirroring, tilt, light and grain. SECURITY:
+    no two tiles have the same pixels, so a bot cannot simply keep a list of
+    known photos and look them up by file hash.
+    """
+    w = photo.width
+    img = photo.rotate(rnd.uniform(-4, 4), resample=Image.BICUBIC)
+    side = int(w * (rnd.uniform(.78, .86) if hard else rnd.uniform(.84, .9)))    # also cuts off the tilted corners
+    left, top = (int((w - side) * rnd.uniform(.35, .65)) for _ in range(2))
+    img = img.crop((left, top, left + side, top + side)).resize((size, size), Image.LANCZOS)
+    if rnd.random() < .5:
+        img = ImageOps.mirror(img)
+    spread = .22 if hard else .12
+    for effect in (ImageEnhance.Brightness, ImageEnhance.Contrast, ImageEnhance.Color):
+        img = effect(img).enhance(rnd.uniform(1 - spread, 1 + spread))
+    grain = Image.effect_noise((size, size), 60 if hard else 36).convert("RGB")
+    return Image.blend(img, grain, .13 if hard else .06)
 
 
-def grid_challenge(hard=False):
-    """Return (target_shape, layout list of 9 shapes, sorted target indices)."""
-    target = secrets.choice(SHAPES)
-    others = [s for s in SHAPES if s != target]
-    count = 2 + secrets.randbelow(3)   # 2-4 correct tiles
+def _jpeg(img):
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=82)
+    return buf.getvalue()
+
+
+def grid_challenge():
+    """Return (target subject, list of 9 subjects, sorted target indices)."""
+    subjects = list(photo_library())
+    target = secrets.choice(subjects)
+    others = [s for s in subjects if s != target]
+    count = 3 + secrets.randbelow(2)   # 3-4 correct tiles
     positions = set()
     while len(positions) < count:
         positions.add(secrets.randbelow(GRID * GRID))
     layout = [target if i in positions else secrets.choice(others) for i in range(GRID * GRID)]
     return target, layout, sorted(positions)
+
+
+def render_grid(target, layout, hard=False):
+    """Return (the 9 photos as one image, an example photo of the target). No photo appears twice."""
+    rnd = _rnd()
+    decks = {s: rnd.sample(photos, len(photos)) for s, photos in photo_library().items()}
+    example = _photo_tile(decks[target].pop(), rnd, EXAMPLE)
+    img = Image.new("RGB", (GRID * TILE, GRID * TILE))
+    for idx, subject in enumerate(layout):
+        deck = decks[subject] or photo_library()[subject]
+        photo = deck.pop() if deck is decks[subject] else rnd.choice(deck)
+        img.paste(_photo_tile(photo, rnd, TILE, hard), ((idx % GRID) * TILE, (idx // GRID) * TILE))
+    return _jpeg(img), _jpeg(example)
 
 
 # ----------------------------------------------------------------- slider
@@ -280,36 +284,42 @@ def slider_position():
 
 
 # ----------------------------------------------------------------- entry point
-PROMPTS = {
-    "text": "Type the characters in the image (not case-sensitive).",
-    "math": "Solve the sum in the image (multiply before adding or subtracting).",
-    "slider": "Drag the puzzle piece into the gap, or focus the slider and use the arrow keys.",
-}
-ALTS = {
-    "text": "Security check: distorted characters. If you cannot read them, choose the Maths tab or press New.",
-    "math": "Security check: a short arithmetic question.",
-    "grid": "Security check: a 3 by 3 grid of shapes. Use the tile buttons to select the matching ones.",
-    "slider": "Security check: a picture with a puzzle-piece shaped gap.",
+# lead = small first line of the pop-up's header, prompt = the bold line, help = behind the (i) button
+TEXTS = {
+    "text": {"lead": "Security check", "prompt": "Type the characters you see",
+             "help": "Capital or small letters both work. If you cannot read the image, press the arrow for a different check.",
+             "alt": "Distorted characters. If you cannot read them, ask for a different check."},
+    "math": {"lead": "Security check", "prompt": "Solve the sum",
+             "help": "Multiply before you add or subtract, then type the result.",
+             "alt": "A short arithmetic question."},
+    "grid": {"lead": "Select all images with", "prompt": "",
+             "help": "Click every image that shows the subject in the header, then press Verify. Click again to "
+                     "deselect. If you are not sure, press the arrow for a different check.",
+             "alt": "Nine photos in a 3 by 3 grid. If you cannot see them, ask for a different check."},
+    "slider": {"lead": "Security check", "prompt": "Drag the piece into the gap",
+               "help": "Drag the handle until the piece fills the gap. With a keyboard, use the left and right arrow keys.",
+               "alt": "A picture with a puzzle-piece shaped gap."},
 }
 
 
 def generate(kind, hard=False):
     """Return (answer, payload) for a new challenge. The answer must never reach the browser."""
-    payload = {"alt": ALTS.get(kind, ALTS["text"]), "piece": None}
+    payload = {**TEXTS.get(kind, TEXTS["text"]), "piece": None}
     if kind == "math":
         question, answer = math_question(hard)
-        payload.update(prompt=PROMPTS["math"], image=render_math_image(question, hard))
+        payload.update(image=render_math_image(question, hard))
     elif kind == "grid":
-        target, layout, positions = grid_challenge(hard)
-        payload.update(prompt=f"Select all {target.upper()}S", image=render_grid(target, layout, hard))
+        target, layout, positions = grid_challenge()
+        image, example = render_grid(target, layout, hard)
+        payload.update(prompt=target, image=image, example=example)
         answer = ",".join(map(str, positions))
     elif kind == "slider":
         x, y = slider_position()
         image, piece = render_slider(x, y, hard)
-        payload.update(prompt=PROMPTS["slider"], image=image, piece=piece, piece_y=y, piece_size=PIECE,
+        payload.update(image=image, piece=piece, piece_y=y, piece_size=PIECE,
                        width=SLIDER_W, height=SLIDER_H)
         answer = str(x)
     else:
         answer = random_text(settings.CAPTCHA_HARD_LENGTH if hard else settings.CAPTCHA_LENGTH)
-        payload.update(prompt=PROMPTS["text"], image=render_text_image(answer, hard))
+        payload.update(image=render_text_image(answer, hard))
     return answer, payload

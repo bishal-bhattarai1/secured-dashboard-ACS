@@ -2,19 +2,71 @@
 {% load security_tags %}
 {% block title %}My account{% endblock %}
 {% block content %}
-<div class="page-head">
-  <h1>Hello, {{ user.username }}</h1>
-  <p class="lede">{% if user.totp_enabled %}Your account has every protection switched on.{% else %}One protection is still off. Turning on two-factor authentication stops anyone who learns your password.{% endif %}</p>
+<h1 class="sr-only">My account</h1>
+<section class="panel profile" aria-label="Profile">
+  <span class="avatar profile-avatar" aria-hidden="true">{{ user.username|slice:":1"|upper }}</span>
+  <div class="profile-who">
+    <h2>{{ user.username }} <span class="badge badge-ok">Active</span></h2>
+    <p class="muted">{{ user.email|default:"No email address saved" }}</p>
+  </div>
+  <div class="profile-level">
+    <strong>{{ protections_on }} of {{ protections|length }} protections on</strong>
+    <span class="pips" aria-hidden="true">{% for on in protections %}<i{% if on %} class="on"{% endif %}></i>{% endfor %}</span>
+    {% if not user.totp_enabled %}<a class="small" href="{% url 'accounts:setup_2fa' %}">Turn on two-factor</a>{% endif %}
+  </div>
+</section>
+
+{% if wrong_passwords %}
+<div class="alert alert-warning">A wrong password was entered for your account <strong>{{ wrong_passwords }} time{{ wrong_passwords|pluralize }}</strong>
+  in the last 24 hours. If that wasn't you, <a href="{% url 'accounts:change_password' %}">change your password</a>{% if not user.totp_enabled %} and
+  <a href="{% url 'accounts:setup_2fa' %}">turn on two-factor</a>{% endif %}.</div>
+{% endif %}
+
+<div class="date-cards">
+  <section class="date-card"><svg class="date-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v15H4zM4 10.5h16M8.5 3v5M15.5 3v5"/></svg>
+    <h2>Account created</h2>
+    <p class="date-main">{{ user.date_joined|date:"j M Y" }}</p>
+    <p class="muted small">{{ user.date_joined|date:"H:i" }}, {{ user.date_joined|ago }}</p>
+  </section>
+  <section class="date-card"><svg class="date-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5M4 12h11M11 8l4 4-4 4"/></svg>
+    <h2>Last sign-in</h2>
+    <p class="date-main">{{ user.last_login|date:"j M Y"|default:"Never" }}</p>
+    <p class="muted small">{% if user.last_login %}{{ user.last_login|date:"H:i" }}, {{ user.last_login|ago }}{% endif %}</p>
+  </section>
+  <section class="date-card"><svg class="date-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 19a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM11 12l8-8M16 7l3 3"/></svg>
+    <h2>Password last changed</h2>
+    <p class="date-main">{{ user.password_changed_at|date:"j M Y" }}</p>
+    <p class="muted small">{{ user.password_changed_at|date:"H:i" }}, {{ user.password_changed_at|ago }}</p>
+  </section>
+  <section class="date-card{% if password_expiry_warning %} date-card-warn{% endif %}"><svg class="date-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5.2l3.4 2"/></svg>
+    <h2>Password expires</h2>
+    <p class="date-main">{{ password_expires_at|date:"j M Y" }}</p>
+    <p class="muted small">{{ password_expires_at|date:"H:i" }}, in {{ password_expires_at|timeuntil }}</p>
+    {# <progress>: the strict CSP blocks a style="width: ..." bar #}
+    <progress max="100" value="{{ password_life_left }}" aria-label="Password lifetime left">{{ password_life_left }}%</progress>
+  </section>
 </div>
 
 <div class="grid grid-2-1">
+  <div class="stack">
+  <section class="panel" aria-labelledby="det-h">
+    <h2 id="det-h">Account details</h2>
+    <dl class="details">
+      <div><dt>Username</dt><dd>{{ user.username }}</dd></div>
+      <div><dt>Email</dt><dd>{{ user.email|default:"None saved" }}</dd></div>
+      <div><dt>Account type</dt><dd>{% if user.is_admin %}Administrator{% else %}Normal user{% endif %}</dd></div>
+      <div><dt>Signed in from</dt><dd>{% if user.last_login_ip %}<code>{{ user.last_login_ip }}</code>{% else %}Unknown{% endif %}</dd></div>
+      <div><dt>Previous sign-in</dt><dd>{% if previous_sign_in %}{{ previous_sign_in.timestamp|date:"j M Y, H:i" }}{% if previous_sign_in.ip_address %} from <code>{{ previous_sign_in.ip_address }}</code>{% endif %}{% else %}This is your first{% endif %}</dd></div>
+      <div><dt>Wrong passwords</dt><dd>{{ wrong_passwords }} in the last 24 hours</dd></div>
+    </dl>
+  </section>
   <section class="panel" aria-labelledby="prot-h">
-    <h2 id="prot-h">Protection</h2>
+    <h2 id="prot-h">Security</h2>
     <ul class="protections">
       <li>
         <span class="shield shield-on" aria-hidden="true">&#10003;</span>
         <span><strong>Password</strong>
-          <span class="muted">Changed {{ user.password_changed_at|timesince }} ago.{% if password_expires_at %} Expires in {{ password_expires_at|timeuntil }}.{% endif %}</span></span>
+          <span class="muted">Stored as a salted hash. You must choose a new one every {{ password_max_age_display }}.</span></span>
         <a class="btn btn-secondary btn-small" href="{% url 'accounts:change_password' %}">Change password</a>
       </li>
       <li>
@@ -32,6 +84,7 @@
       </li>
     </ul>
   </section>
+  </div>
 
   <section class="panel" aria-labelledby="act-h">
     <h2 id="act-h">Recent activity</h2>

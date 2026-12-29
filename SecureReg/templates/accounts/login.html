@@ -1,16 +1,14 @@
 {% extends "layouts/auth.html" %}
 {% load static checkpoint_tags %}
 {% block title %}Sign in{% endblock %}
-{% block rail_title %}Sign-in checks{% endblock %}
-{% block rail_intro %}Your password and a security check on every sign-in, plus two-factor if you turned it on.{% endblock %}
+{% block rail_title %}Secure sign-in{% endblock %}
+{% block rail_intro %}Your password, plus a two-factor code if you turned it on.{% endblock %}
 {% block rail %}{% checkpoints "login" current="password" %}{% endblock %}
-{% block auth_top %}<span>New here? Accounts are created by invitation from an administrator.</span>{% endblock %}
+{% block auth_top %}<span>New here?</span> <a href="{% url 'accounts:register' %}">Create an account</a>{% endblock %}
 {% block content %}
 <h1>Sign in</h1>
 <p class="lede">Use your username and password.</p>
-{% if form.non_field_errors %}
-  <div class="alert alert-error">{% for e in form.non_field_errors %}{{ e }} {% endfor %}</div>
-{% endif %}
+<div class="alert alert-error" id="login-error" role="alert"{% if not form.non_field_errors %} hidden{% endif %}>{% for e in form.non_field_errors %}{{ e }} {% endfor %}</div>
 <form method="post" novalidate id="login-form" data-flow="login">
   {% csrf_token %}
   <input type="hidden" name="next" value="{{ next }}">

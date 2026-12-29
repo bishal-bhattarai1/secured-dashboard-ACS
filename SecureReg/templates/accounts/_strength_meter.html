@@ -14,26 +14,7 @@
     <div><dt>Offline, Argon2id</dt><dd id="crack-offline-slow">-</dd></div>
     <div><dt>Offline, fast hash</dt><dd id="crack-offline-fast">-</dd></div>
   </dl>
-  <div class="checklist" id="strength-checklist">
-    <div class="checklist-group">
-      <p class="checklist-head">Required</p>
-      <ul class="checklist-rules">
-        <li data-rule="length">At least {{ min_length|default:12 }} characters</li>
-        <li data-rule="not_common">Not a common password</li>
-        <li data-rule="no_username">No username or email in it</li>
-        <li data-rule="strong_enough">Scores 60 or more out of 100</li>
-      </ul>
-    </div>
-    <div class="checklist-group">
-      <p class="checklist-head">Helps</p>
-      <ul class="checklist-types">
-        <li data-rule="lower"><span aria-hidden="true">a–z</span><span class="sr-only">Lowercase letter</span></li>
-        <li data-rule="upper"><span aria-hidden="true">A–Z</span><span class="sr-only">Uppercase letter</span></li>
-        <li data-rule="digit"><span aria-hidden="true">0–9</span><span class="sr-only">Number</span></li>
-        <li data-rule="symbol"><span aria-hidden="true">#?!</span><span class="sr-only">Symbol</span></li>
-      </ul>
-    </div>
-  </div>
+  {# Shown only while the password does not meet a requirement: they say what is missing. #}
   <ul class="warnings" id="strength-warnings"></ul>
   <ul class="suggestions" id="strength-suggestions"></ul>
 </div>

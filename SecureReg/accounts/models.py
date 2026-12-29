@@ -1,8 +1,8 @@
 """
 accounts/models.py - custom user model, password history and 2FA backup codes.
 
-Sign-up is by INVITATION only: an admin enters an email address, the
-invitee gets a single-use link (Invitation below) and finishes sign-up there.
+Anyone can sign up on the public form; a single-use invitation link (Invitation
+below) also works. Both make normal users only.
 
 All database access goes through the Django ORM - no raw SQL anywhere. The
 ORM always sends values as bound parameters, separately from the SQL text,
@@ -104,7 +104,7 @@ class User(AbstractUser):
     class Meta:
         constraints = [
             # SECURITY: the DATABASE enforces case-insensitive uniqueness. The
-            # form's clean_username check gives a friendly message, but alone
+            # form's own check gives a friendly message, but alone
             # it would leave a race window between two simultaneous sign-ups.
             models.UniqueConstraint(Lower("username"), name="unique_username_ci"),
         ]
@@ -119,9 +119,9 @@ class User(AbstractUser):
     @email.setter
     def email(self, value):
         value = crypto.normalise_email(value)
-        # SECURITY: the email is set ONCE (from the admin's invitation) and can
-        # never be changed afterwards. It is the address the invitation and the
-        # sign-up code were proven against, so swapping it would let an account
+        # SECURITY: the email is set ONCE (at sign-up) and can
+        # never be changed afterwards. It is the address the
+        # sign-up code was proven against, so swapping it would let an account
         # be moved to a mailbox nobody verified.
         if self.email_encrypted and value != self.email:
             raise ValueError("The email address of an account cannot be changed.")
@@ -218,11 +218,11 @@ class BackupCode(models.Model):
 
 class Invitation(models.Model):
     """
-    An admin's invitation for ONE email address - the only way to create an account.
+    An admin's invitation for ONE email address.
 
     SECURITY: the link holds a random 256-bit token and only its SHA-256 is
     stored. It works once, expires after INVITE_TTL_HOURS, and a newer
-    invitation to the same address (or "Revoke") cancels it.
+    invitation to the same address cancels it.
     """
     email_encrypted = models.TextField(editable=False)
     email_index = models.CharField(max_length=64, db_index=True, editable=False)

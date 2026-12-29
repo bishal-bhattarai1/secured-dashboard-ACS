@@ -1,19 +1,22 @@
 """
-accounts/forms.py - invitation sign-up, login and 2FA forms.
+accounts/forms.py - sign-up (public and by invitation), login and 2FA forms.
 
 SECURITY: ALL validation happens here, on the server. The JavaScript in
 static/js only improves usability; an attacker can skip it entirely with
 curl, so nothing relies on it.
 """
+import math
+
 from django import forms
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model, password_validation
 from django.contrib.auth.forms import PasswordChangeForm
 from django.core.validators import MaxLengthValidator
+from django.utils import timezone
 
 from captcha.forms import BotProtectionMixin
 
-from . import password_code, password_policy
+from . import crypto, password_code, password_policy
 from .email_otp import normalise_code
 from .models import PasswordHistory, username_validator
 
@@ -22,11 +25,13 @@ User = get_user_model()
 PASSWORD_WIDGET_ATTRS = {"class": "password-input", "maxlength": settings.PASSWORD_MAX_LENGTH}
 
 
-class InviteSignupForm(BotProtectionMixin):
+class SignupForm(BotProtectionMixin):
     """
-    Sign-up from an admin's invitation link. The invitee picks a username and
-    a password; the email address is NOT a field: it is fixed by the
-    invitation, so nobody can swap in an address the admin did not approve.
+    What both kinds of sign-up share: username, password and their checks.
+
+    SECURITY: there is no role field. Anything extra in the POST (role=admin,
+    is_staff=1 ...) is ignored, and create_verified_user() always makes a
+    normal user.
     """
     username = forms.CharField(
         min_length=3, max_length=30,
@@ -41,6 +46,47 @@ class InviteSignupForm(BotProtectionMixin):
         label="Confirm password", strip=False,
         widget=forms.PasswordInput(attrs={**PASSWORD_WIDGET_ATTRS, "autocomplete": "new-password", "id": "id_password2"}))
 
+    def signup_email(self):
+        """The address the account will get ("" if it was missing or invalid)."""
+        raise NotImplementedError
+
+    def clean(self):
+        # Anti-bot checks FIRST, before any expensive work and before saying
+        # whether a username or email is taken.
+        self.clean_bot_protection()
+        cleaned = super().clean()
+        email = self.signup_email()
+        # SECURITY: case-insensitive check ("Admin" vs "admin"). The database
+        # constraint (models.py) is the final guarantee against races.
+        # Note: these two messages do reveal that a name or address exists, so
+        # sign-up is rate-limited, and the public form needs a solved CAPTCHA
+        # first, to stop it being used for bulk enumeration.
+        if User.objects.filter(username__iexact=cleaned.get("username", "")).exists():
+            self.add_error("username", "This username is not available.")
+        if email and User.objects.email_exists(email):   # via the blind index (email is encrypted)
+            self.add_error("email" if "email" in self.fields else None,
+                           "An account with this email address already exists. Sign in instead.")
+        p1, p2 = cleaned.get("password1"), cleaned.get("password2")
+        if p1 and p2 and p1 != p2:
+            self.add_error("password2", "The two passwords do not match.")
+        elif p1:
+            # Runs EVERY validator in settings.AUTH_PASSWORD_VALIDATORS (Django's
+            # built-ins + ours), with an unsaved user so similarity to the
+            # username/email is also checked.
+            temp_user = User(username=cleaned.get("username", ""), email=email)
+            try:
+                password_validation.validate_password(p1, temp_user)
+            except forms.ValidationError as exc:
+                self.add_error("password1", exc)
+        return cleaned
+
+
+class InviteSignupForm(SignupForm):
+    """
+    Sign-up from an admin's invitation link. The email address is NOT a field:
+    it is fixed by the invitation, so nobody can swap in an address the admin
+    did not approve.
+    """
     field_order = ["username", "password1", "password2", "website", "form_ts"]
     # No CAPTCHA on this page: only someone holding the single-use invitation
     # link gets here, and the emailed code proves the mailbox. The invisible
@@ -51,47 +97,34 @@ class InviteSignupForm(BotProtectionMixin):
         super().__init__(*args, **kwargs)
         self.email = email
 
-    def clean_username(self):
-        username = self.cleaned_data["username"].strip()
-        # SECURITY: case-insensitive check ("Admin" vs "admin"). The database
-        # constraint (models.py) is the final guarantee against races.
-        # Note: saying "not available" does reveal that the name exists; this
-        # is unavoidable for usernames, so registration is rate-limited and
-        # CAPTCHA-protected to stop it being used for bulk enumeration.
-        if User.objects.filter(username__iexact=username).exists():
-            raise forms.ValidationError("This username is not available.")
-        return username
+    def signup_email(self):
+        return self.email
 
-    def clean(self):
-        # Anti-bot checks FIRST, before any expensive work.
-        self.clean_bot_protection()
-        cleaned = super().clean()
-        cleaned["email"] = self.email
-        if User.objects.email_exists(self.email):   # via the blind index (email is encrypted)
-            raise forms.ValidationError("An account with this email address already exists. Sign in instead.")
-        p1, p2 = cleaned.get("password1"), cleaned.get("password2")
-        if p1 and p2 and p1 != p2:
-            self.add_error("password2", "The two passwords do not match.")
-        elif p1:
-            # Runs EVERY validator in settings.AUTH_PASSWORD_VALIDATORS (Django's
-            # built-ins + ours), with an unsaved user so similarity to the
-            # username/email is also checked.
-            temp_user = User(username=cleaned.get("username", ""), email=self.email)
-            try:
-                password_validation.validate_password(p1, temp_user)
-            except forms.ValidationError as exc:
-                self.add_error("password1", exc)
-        return cleaned
+
+class RegisterForm(SignupForm):
+    """Public sign-up: anyone may use it, so it asks for an email and needs a CAPTCHA."""
+    email = forms.EmailField(
+        label="Email address", max_length=254,
+        widget=forms.EmailInput(attrs={"autocomplete": "email", "spellcheck": "false"}),
+        help_text="We'll send a 6-digit code here. It can't be changed later.")
+    field_order = ["username", "email", "password1", "password2", "captcha", "website", "form_ts"]
+    require_captcha = True
+
+    def clean_email(self):
+        return crypto.normalise_email(self.cleaned_data["email"])
+
+    def signup_email(self):
+        return self.cleaned_data.get("email", "")
 
 
 def create_verified_user(pending):
     """
     Create the account from a pending registration whose email code was just
-    verified. The password arrives already hashed (Argon2id, peppered).
+    verified. Always a NORMAL user: only an admin can promote it later. The password arrives already hashed (Argon2id, peppered).
     Raises IntegrityError if the username/email was taken meanwhile - the
     database constraints are the final guard against that race.
     """
-    user = User(username=pending["username"], email=pending["email"])
+    user = User(username=pending["username"], email=pending["email"], role=User.Role.USER)
     user.password = pending["password_hash"]
     user.save()
     PasswordHistory.record(user, settings.PASSWORD_HISTORY_COUNT)
@@ -119,12 +152,14 @@ class LoginForm(BotProtectionMixin):
                                                                  "id": "id_password"}))
     field_order = ["username", "password", "captcha", "website", "form_ts"]
 
-    # SECURITY: ONE generic message for every failure (unknown user, wrong
-    # password, locked, inactive) so the response never tells an attacker
-    # which usernames exist (user enumeration).
-    GENERIC_ERROR = "Invalid username or password. Accounts are temporarily locked after repeated failures."
+    # SECURITY: the same message for an unknown user, a wrong password and an
+    # inactive account, so it never tells an attacker which usernames exist
+    # (user enumeration). The lock message is safe too: unknown usernames get
+    # it after the same number of tries (accounts/backends.py).
+    GENERIC_ERROR = "Invalid username or password."
 
     # SECURITY: CAPTCHA on EVERY sign-in, so password guessing cannot be automated.
+    # The page shows it only after "Sign in" is pressed, but the server always requires it.
     require_captcha = True
 
     def __init__(self, *args, **kwargs):
@@ -138,29 +173,41 @@ class LoginForm(BotProtectionMixin):
         if username and password:
             self.user = authenticate(self.request, username=username, password=password)
             if self.user is None:
-                raise forms.ValidationError(self.GENERIC_ERROR, code="invalid_login")
+                raise forms.ValidationError(self._locked_message() or self.GENERIC_ERROR, code="invalid_login")
         return cleaned
+
+    def _locked_message(self):
+        """"Locked for N minutes" if the account is locked now, else None."""
+        until = getattr(self.request, "locked_until", None)
+        if until is None:
+            return None
+        minutes = max(1, math.ceil((until - timezone.now()).total_seconds() / 60))
+        return (f"This account is locked for {minutes} minute{'' if minutes == 1 else 's'} because of too many "
+                "wrong passwords. Please try again after that.")
 
 
 class TOTPCodeForm(forms.Form):
-    code = forms.CharField(
-        label="Authentication code", max_length=12,
-        widget=forms.TextInput(attrs={"autocomplete": "one-time-code", "inputmode": "numeric", "autofocus": True,
-                                      "placeholder": "123456 or backup code", "spellcheck": "false"}))
-
-
-class TOTPSetupForm(TOTPCodeForm):
-    """First code while turning 2FA on: only the app's 6-digit code (there are no backup codes yet)."""
+    """The authenticator app's 6-digit code."""
     code = forms.CharField(
         label="6-digit code from the app", max_length=12,
         widget=forms.TextInput(attrs={"autocomplete": "one-time-code", "inputmode": "numeric", "pattern": "[0-9 ]*",
                                       "placeholder": "123456", "spellcheck": "false", "class": "otp-input"}))
 
 
-class Disable2FAForm(forms.Form):
+class BackupCodeForm(forms.Form):
+    """A backup code has letters too, so a phone must show its full keyboard, not the number pad."""
+    code = forms.CharField(
+        label="Backup code", max_length=12,
+        widget=forms.TextInput(attrs={"autocomplete": "off", "autocapitalize": "none", "spellcheck": "false",
+                                      "placeholder": "abcd-efgh", "class": "otp-input backup-input", "autofocus": True}))
+
+
+class Confirm2FAForm(forms.Form):
+    """Password + current app code: asked again before turning 2FA off or replacing the backup codes."""
     password = forms.CharField(strip=False, widget=forms.PasswordInput(attrs={"autocomplete": "current-password"}))
-    code = forms.CharField(label="Current authentication code", max_length=12,
-                           widget=forms.TextInput(attrs={"autocomplete": "one-time-code", "inputmode": "numeric"}))
+    code = forms.CharField(label="6-digit code from the app", max_length=12,
+                           widget=forms.TextInput(attrs={"autocomplete": "one-time-code", "inputmode": "numeric",
+                                                         "placeholder": "123456", "spellcheck": "false"}))
 
 
 class EmailedCodeInput(forms.TextInput):

@@ -1,7 +1,7 @@
 """
 captcha/service.py - create and check CAPTCHA challenges.
 
-    create_challenge(kind, session)  -> challenge (+ .payload for the browser)
+    create_challenge(session=...)  -> challenge of a random type (+ .payload for the browser)
     validate(session, key, answer, telemetry) -> (ok, reason)
 
 `session` is the visitor's Django session (server-side, database backed).
@@ -10,6 +10,7 @@ import base64
 import hashlib
 import hmac
 import json
+import secrets
 
 from django.conf import settings
 from django.db import transaction
@@ -19,15 +20,19 @@ from . import generator
 from .models import CaptchaChallenge
 
 KINDS = ("text", "math", "grid", "slider")
+NO_JS_KINDS = ("text", "math")         # the others need captcha.js
 SESSION_IDS = "captcha_ids"           # challenge ids issued to this session
 SESSION_FAILURES = "captcha_failures"  # drives adaptive difficulty
+SESSION_LAST_KIND = "captcha_last_kind"  # so "New" always gives a different type
 MAX_SESSION_IDS = 10                  # several tabs / refreshes; oldest dropped
 MAX_ANSWER_LENGTH = 40
 MAX_TELEMETRY_LENGTH = 500
 
 
-def normalise_kind(kind):
-    return kind if kind in KINDS else settings.CAPTCHA_DEFAULT_TYPE
+def random_kind(session=None, kinds=KINDS):
+    """A random type, never the one this session saw last. The visitor cannot choose it."""
+    last = session.get(SESSION_LAST_KIND) if session is not None else None
+    return secrets.choice([k for k in kinds if k != last])
 
 
 def normalise_answer(kind, answer):
@@ -63,17 +68,20 @@ def is_hard(session):
     return bool(session) and session.get(SESSION_FAILURES, 0) >= settings.CAPTCHA_HARD_AFTER_FAILURES
 
 
-def _data_uri(png):
-    return "data:image/png;base64," + base64.b64encode(png).decode() if png else None
+def _data_uri(image):
+    if not image:
+        return None
+    mime = "jpeg" if image.startswith(b"\xff\xd8") else "png"
+    return f"data:image/{mime};base64," + base64.b64encode(image).decode()
 
 
 def create_challenge(kind=None, session=None):
     """
-    Create a challenge, remember its id in `session` and return it with a
+    Create a challenge (random type unless `kind` is given), remember its id in `session` and return it with a
     `.payload` dict for the browser (images as base64 data URIs, prompt, alt
     text). The payload never contains the answer.
     """
-    kind = normalise_kind(kind)
+    kind = kind or random_kind(session)
     hard = is_hard(session)
     # Purge expired challenges so the table cannot be grown without bound.
     CaptchaChallenge.objects.filter(expires_at__lt=timezone.now()).delete()
@@ -83,13 +91,17 @@ def create_challenge(kind=None, session=None):
     if session is not None:
         ids = [k for k in session.get(SESSION_IDS, []) if k != challenge.key]
         session[SESSION_IDS] = (ids + [challenge.key])[-MAX_SESSION_IDS:]
+        session[SESSION_LAST_KIND] = kind
     challenge.payload = {
         "key": challenge.key,
         "type": kind,
         "hard": hard,
+        "lead": raw.get("lead", ""),
         "prompt": raw.get("prompt", ""),
+        "help": raw.get("help", ""),
         "alt": raw.get("alt", ""),
         "image": _data_uri(raw.get("image")),
+        "example": _data_uri(raw.get("example")),
         "piece": _data_uri(raw.get("piece")),
         "piece_y": raw.get("piece_y"),
         "piece_size": raw.get("piece_size"),
@@ -148,6 +160,14 @@ def _matches(challenge, answer):
 def _record_failure(session):
     if session is not None:
         session[SESSION_FAILURES] = session.get(SESSION_FAILURES, 0) + 1
+
+
+def can_retry(session, key):
+    """After a wrong answer: may this session try the SAME challenge again?"""
+    if session is None or key not in session.get(SESSION_IDS, []):
+        return False
+    challenge = CaptchaChallenge.objects.filter(key=key).first()
+    return challenge is not None and challenge.is_live()
 
 
 def validate(session, key, answer, telemetry=None):
