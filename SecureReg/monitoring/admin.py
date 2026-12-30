@@ -12,7 +12,7 @@ from .models import BlockedIP, SecurityEvent
 
 @admin.register(SecurityEvent)
 class SecurityEventAdmin(admin.ModelAdmin):
-    list_display = ("timestamp", "event_type", "severity", "username", "ip_address", "path")
+    list_display = ("timestamp", "event_type", "severity", "username", "ip_address", "browser", "path")
     list_filter = ("severity", "event_type")
     search_fields = ("username", "ip_address", "event_type")
     date_hierarchy = "timestamp"

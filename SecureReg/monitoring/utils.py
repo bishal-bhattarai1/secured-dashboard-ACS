@@ -2,6 +2,7 @@
 monitoring/utils.py - helpers for identifying the client safely.
 """
 import ipaddress
+import re
 
 from django.conf import settings
 
@@ -28,6 +29,40 @@ def get_client_ip(request):
         return str(ipaddress.ip_address(ip))
     except ValueError:
         return None
+
+
+# Order matters: Edge, Opera and others also say "Chrome", and Chrome also says "Safari".
+_BROWSERS = [(name, re.compile(pattern)) for name, pattern in (
+    ("Edge", r"(?:Edg|EdgA|EdgiOS|Edge)/(\d+)"),
+    ("Opera", r"(?:OPR|OPiOS|OPT|Opera)/(\d+)"),
+    ("Samsung Internet", r"SamsungBrowser/(\d+)"),
+    ("Vivaldi", r"Vivaldi/(\d+)"),
+    ("Yandex", r"YaBrowser/(\d+)"),
+    ("UC Browser", r"UCBrowser/(\d+)"),
+    ("Firefox", r"(?:Firefox|FxiOS)/(\d+)"),
+    ("Chrome", r"(?:Chrome|CriOS)/(\d+)"),
+    ("Safari", r"Version/(\d+)\S* (?:Mobile/\S+ )?Safari/"),
+    ("Internet Explorer", r"(?:MSIE |Trident/.*rv:)(\d+)"),
+)]
+_SYSTEMS = (("Android", "Android"), ("iPhone", "iPhone"), ("iPad", "iPad"), ("Windows", "Windows"),
+            ("CrOS", "ChromeOS"), ("Macintosh", "macOS"), ("Linux", "Linux"))
+
+
+def browser_name(user_agent):
+    """
+    'Chrome 159 on Windows' from a User-Agent header, or "" if none was sent.
+
+    SECURITY: the client chooses this header, so it can be faked. It is shown
+    as a hint for people and must never decide whether something is allowed.
+    """
+    if not user_agent:
+        return ""
+    found = ((name, pattern.search(user_agent)) for name, pattern in _BROWSERS)
+    browser = next((f"{name} {match[1]}" for name, match in found if match), None)
+    if browser is None:
+        return "Other"   # scripts and tools such as curl; the admin site shows the full header
+    system = next((label for mark, label in _SYSTEMS if mark in user_agent), None)
+    return f"{browser} on {system}" if system else browser
 
 
 def sanitize_for_log(value, max_len=256):

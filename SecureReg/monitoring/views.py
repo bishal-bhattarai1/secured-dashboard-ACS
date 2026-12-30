@@ -171,7 +171,8 @@ def _event_json(e):
     local = timezone.localtime(e.timestamp)
     return {"id": e.id, "time": local.strftime("%H:%M:%S"), "date": f"{local.day} {local:%b}",
             "severity": e.severity, "type": e.event_type, "label": event_label(e.event_type),
-            "username": e.username, "user_url": e.user_url, "ip": e.ip_address or "", "path": e.path,
+            "username": e.username, "user_url": e.user_url, "ip": e.ip_address or "",
+            "browser": e.browser, "path": e.path,
             "details": details_text(e.details), "admin_test": e.details.get("admin_test") == "yes"}
 
 
@@ -364,7 +365,7 @@ def delete_user(request, pk):
 @permission_required("events.view_all")
 @require_GET
 def events_list(request):
-    events = SecurityEvent.objects.defer("user_agent")      # not shown on this page
+    events = SecurityEvent.objects.all()
     etype = request.GET.get("type", "")[:50]
     severity = request.GET.get("severity", "")
     last24 = request.GET.get("period") == "24h"             # the Security monitor's figures link here with this

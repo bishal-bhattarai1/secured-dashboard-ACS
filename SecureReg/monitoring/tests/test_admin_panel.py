@@ -9,6 +9,7 @@ from django.urls import reverse
 
 from accounts.permissions import has_perm
 from monitoring.models import BlockedIP, HoneypotConfig, SecurityEvent
+from monitoring.utils import browser_name
 
 User = get_user_model()
 PWD = "Tr4vel-Kettle-Orbit-91!"
@@ -406,6 +407,38 @@ class LiveFeedTests(TestCase):
         self.client.force_login(self.admin)
         html = self.client.get(reverse("monitoring:dashboard")).content.decode()
         self.assertNotIn("<img src=x", html)
+
+
+class BrowserNameTests(TestCase):
+    WIN = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    CHROME = WIN + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+    IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+
+    def test_names(self):
+        for ua, expected in (
+                (self.CHROME, "Chrome 159 on Windows"),
+                (self.CHROME + " Edg/159.0.0.0", "Edge 159 on Windows"),
+                (self.CHROME + " OPR/120.0.0.0", "Opera 120 on Windows"),
+                (self.WIN.replace("x64)", "x64; rv:140.0)") + "Gecko/20100101 Firefox/140.0", "Firefox 140 on Windows"),
+                (self.IPHONE + "Version/18.0 Mobile/15E148 Safari/604.1", "Safari 18 on iPhone"),
+                (self.IPHONE + "CriOS/140.0.1 Mobile/15E148 Safari/604.1", "Chrome 140 on iPhone"),
+                ("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 "
+                 "Mobile Safari/537.36", "Chrome 140 on Android"),
+                ("curl/8.9.1", "Other"), ("", "")):
+            self.assertEqual(browser_name(ua), expected)
+
+    def test_shown_wherever_events_are(self):
+        cache.clear()
+        admin = User.objects.create_user("boss", "boss@example.com", PWD, role="admin")
+        self.client.force_login(admin)
+        event = SecurityEvent.objects.create(event_type="login_success", username="boss", user_agent=self.CHROME)
+        for url in (reverse("monitoring:events"), reverse("monitoring:dashboard"), reverse("accounts:dashboard"),
+                    reverse("monitoring:honeypot"), reverse("monitoring:user_detail", args=[admin.pk])):
+            if url == reverse("monitoring:honeypot"):
+                SecurityEvent.objects.create(event_type="honeypot_trap_visit", user_agent=self.CHROME)
+            self.assertContains(self.client.get(url), "Chrome 159 on Windows", msg_prefix=url)
+        data = self.client.get(reverse("monitoring:live_api"), {"after": event.id - 1}).json()
+        self.assertIn("Chrome 159 on Windows", [e["browser"] for e in data["events"]])
 
 
 class PruneEventsTests(TestCase):

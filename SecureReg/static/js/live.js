@@ -60,6 +60,7 @@
     var meta = el("span", "feed-meta");
     if (e.username) meta.appendChild(metaPart("user", e.username, e.user_url));
     if (e.ip) meta.appendChild(metaPart("IP", e.ip));
+    if (e.browser) meta.appendChild(el("span", "", e.browser));
     if (e.path) meta.appendChild(el("span", "", e.path));
     if (e.admin_test) meta.appendChild(el("span", "", "admin test, not blocked"));
     li.appendChild(meta);

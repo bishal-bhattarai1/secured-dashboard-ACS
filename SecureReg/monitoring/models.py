@@ -8,6 +8,8 @@ from django.db import models
 from django.db.models.functions import Lower
 from django.utils import timezone
 
+from .utils import browser_name
+
 
 class SecurityEventQuerySet(models.QuerySet):
     def for_username(self, username):
@@ -58,6 +60,11 @@ class SecurityEvent(models.Model):
             # "this user's events, newest first": user's Recent activity, admin user page, IDS rule R3
             models.Index(Lower("username"), models.F("timestamp").desc(), name="event_user_lower_time_idx"),
         ]
+
+    @property
+    def browser(self):
+        """'Chrome 159 on Windows', worked out from user_agent, so older events have it too."""
+        return browser_name(self.user_agent)
 
     def __str__(self):
         return f"{self.timestamp:%Y-%m-%d %H:%M:%S} {self.event_type} {self.username} {self.ip_address}"

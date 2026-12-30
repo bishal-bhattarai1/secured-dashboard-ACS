@@ -79,13 +79,14 @@
 
 <section class="panel"><h2>Activity for this account</h2>
   <div class="table-wrap"><table>
-    <thead><tr><th>Time</th><th>Event</th><th>By</th><th>IP</th><th>Details</th></tr></thead>
+    <thead><tr><th>Time</th><th>Event</th><th>By</th><th>IP</th><th>Browser</th><th>Details</th></tr></thead>
     <tbody>{% for e in events %}
       <tr><td class="nowrap">{{ e.timestamp|date:"j M, H:i:s" }}</td>
         <td><span class="badge badge-{{ e.severity }}">{{ e.severity }}</span> {{ e.event_type|event_label }}</td>
         <td>{% if e.user_url %}<a href="{{ e.user_url }}">{{ e.username }}</a>{% else %}{{ e.username|default:"-" }}{% endif %}</td><td>{% if e.ip_address %}<code>{{ e.ip_address }}</code>{% else %}-{% endif %}</td>
+        <td class="small">{{ e.browser|default:"-" }}</td>
         <td class="small">{% for k, v in e.details.items %}<span class="detail"><span class="muted">{{ k|detail_label }}</span> {{ v }}</span>{% empty %}<span class="muted">-</span>{% endfor %}</td></tr>
-    {% empty %}<tr><td colspan="5" class="muted">No activity yet.</td></tr>{% endfor %}</tbody>
+    {% empty %}<tr><td colspan="6" class="muted">No activity yet.</td></tr>{% endfor %}</tbody>
   </table></div>
 </section>
 {% endblock %}
